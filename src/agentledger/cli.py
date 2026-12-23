@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from . import __version__, config, reports, store
+from . import __version__, config, plan, reports, store
 
 Row = Mapping[str, Any]
 
@@ -211,6 +211,35 @@ def _print_overview(out: Printer, data: Row) -> None:
         out.table("Today by " + field, _sums(field), data["today"]["by_" + field])
     _print_machines(out, data["machines"])
     out.cost_note(data["unpriced"])
+
+
+def _print_limits(out: Printer, data: Row) -> None:
+    def used(row: Row) -> str:
+        return "ended" if row["ended"] else percent(row["used"])
+
+    out.table("Plan limits", [
+        Col("tool", "tool"), Col("limit", "name"), Col("used", used, str), Col("time passed", "elapsed", percent),
+        Col("at reset", "at_reset", percent), Col("full at", "full_at", clock, extra=True),
+        Col("resets", "resets_at", clock), Col("read", "read_at", clock), Col("API value", "cost", money, extra=True),
+    ], data["limits"])
+
+
+def _print_plan(out: Printer, data: Row) -> None:
+    _print_limits(out, data)
+    out.table("Past windows", [
+        Col("tool", "tool"), Col("limit", "name"), Col("from", "start", clock), Col("to", "end", clock),
+        Col("used", lambda row: ("at least " if row["at_least"] else "") + percent(row["used"]), str),
+        Col("reset", lambda row: "early" if row["early"] else "on time", str, extra=True),
+        Col("last reading", "read_at", clock, extra=True), Col("API value", "cost", money, extra=True),
+    ], data["past"])
+    if data["refresh"] and data["refresh"]["error"]:
+        out.block(["No new Claude reading: " + text(data["refresh"]["error"])])
+    if data["limits"]:
+        out.block(["At reset: the use at the end of the window if the pace up to the reading stays the same.",
+                   "API value: the list price of the calls in the store. Use in other apps of the same account",
+                   "counts for the plan and is not in it."])
+    else:
+        out.block(["No plan readings. Codex writes them itself; for Claude set claude_plan_minutes in the config."])
 
 
 def _print_machines(out: Printer, machines: Sequence[Row]) -> None:
@@ -644,11 +673,23 @@ def _open_store(args: argparse.Namespace) -> sqlite3.Connection:
 
 
 def _cmd_overview(args: argparse.Namespace) -> int:
-    data = reports.overview(_open_store(args), machine=args.machine, tool=args.tool)
+    conn = _open_store(args)
+    data = reports.overview(conn, machine=args.machine, tool=args.tool)
     if args.json:
         _print_json(data)
     else:
-        _print_overview(Printer(), data)
+        out = Printer()
+        _print_limits(out, plan.plan(conn, tool=args.tool))
+        _print_overview(out, data)
+    return 0
+
+
+def _cmd_plan(args: argparse.Namespace) -> int:
+    data = plan.plan(_open_store(args), tool=args.tool)
+    if args.json:
+        _print_json(data)
+    else:
+        _print_plan(Printer(), data)
     return 0
 
 
@@ -973,6 +1014,8 @@ def _parser() -> argparse.ArgumentParser:
         return child
 
     command("overview", _cmd_overview, "today, yesterday, 7 and 30 days", filters, no_sync, as_json)
+    command("plan", _cmd_plan, "how much of the plan limits is used", no_sync, as_json).add_argument(
+        "--tool", choices=TOOLS, help="only this tool")
     sync = command("sync", _cmd_sync, "read new transcripts from all machines")
     sync.add_argument("--days", type=int, metavar="N", help="on a first sync, read only the last N days")
     sync.add_argument("--full", action="store_true", help="read everything again")

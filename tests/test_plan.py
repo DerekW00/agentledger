@@ -1,0 +1,253 @@
+import _path  # noqa: F401
+import datetime
+import json
+import os
+import stat
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import _rows as rows
+import make_fixtures as fx
+from _rows import DAY, NOW
+from agentledger import collector, config, plan, store, sync
+
+WEEK = 7 * DAY
+ENDS = 60.0 * round((NOW + 2 * DAY) / 60)
+FAKE_CLAUDE = """#!/bin/sh
+echo "$PWD|$*" >> "$FAKE_CLAUDE_LOG"
+printf '%s' "$FAKE_CLAUDE_ANSWER"
+exit "${FAKE_CLAUDE_EXIT:-0}"
+"""
+
+
+def reading(used, ts, ends=ENDS, tool="codex", scope=None, window_min=10080, plan_type=None):
+    name = "weekly" + (", " + scope if scope else "")
+    return {"k": "limit", "tool": tool, "id": "%s:%d:%.3f" % (name, ends, ts), "name": name, "scope": scope,
+            "plan": plan_type, "window_min": window_min, "used": used, "resets_at": ends, "ts": ts, "mirror": None,
+            "src_ts": ts}
+
+
+class CollectorTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+
+    def records(self):
+        found = list(collector.collect(home=str(self.home)))
+        return [r for r in found if r["k"] == "limit"], found[-1]["warnings"]
+
+    def codex(self, *limits, at=1_767_600_000):
+        """A rollout with one ``token_count`` event per entry, one minute apart."""
+        lines = [{"timestamp": fx_time(at + 60 * index), "type": "event_msg",
+                  "payload": {"type": "token_count", "info": None, "rate_limits": given}}
+                 for index, given in enumerate(limits)]
+        path = self.home / ".codex" / "sessions" / ("rollout-2026-01-05T10-00-00-%s.jsonl" % fx.CODEX_MAIN)
+        fx.write_lines(str(path), lines)
+
+    def claude(self, content):
+        path = self.home / ".claude.json"
+        path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+        return path
+
+    def test_codex_keeps_each_change_and_the_last_reading(self):
+        def given(used, ends=1_768_000_000):
+            return {"limit_id": "codex", "plan_type": "pro", "secondary": None,
+                    "primary": {"used_percent": used, "window_minutes": 10080, "resets_at": ends}}
+        self.codex(given(4.0), given(4.0), given(4.0, 1_768_000_001), given(5.0), given(5.0), given(5.0), None)
+        found, _ = self.records()
+        self.assertEqual([(r["used"], (r["ts"] - 1_767_600_000) / 60) for r in found], [(4, 0), (4, 2), (5, 3), (5, 5)])
+        self.assertEqual({(r["name"], r["scope"], r["plan"], r["window_min"], r["resets_at"]) for r in found},
+                         {("weekly", None, "pro", 10080, 1_768_000_020.0)})
+
+    def test_codex_two_windows_and_another_limit(self):
+        self.codex({"limit_id": "codex", "primary": {"used_percent": 9, "window_minutes": 300, "resets_at": 1767610000},
+                    "secondary": {"used_percent": 3, "window_minutes": 10080, "resets_at": 1768000000}},
+                   {"limit_id": "codex_spark", "limit_name": "Spark",
+                    "primary": {"used_percent": 1, "window_minutes": 10080, "resets_at": 1768000000}},
+                   {"primary": {"used_percent": "x", "window_minutes": 300, "resets_at": 1767610000}, "secondary": 3})
+        found, _ = self.records()
+        self.assertEqual({(r["name"], r["scope"], r["used"]) for r in found},
+                         {("5 hours", None, 9), ("weekly", None, 3), ("weekly, Spark", "Spark", 1)})
+
+    def test_claude_reads_the_usage_part_only(self):
+        self.claude({"oauthAccount": {"emailAddress": "alex@example.com"}, "cachedUsageUtilization": {
+            "accountUuid": "private-id", "fetchedAtMs": 1_767_600_000_000, "utilization": {
+                "five_hour": None,
+                "seven_day": {"utilization": 12, "utilization_precise": 12.4,
+                              "resets_at": "2026-01-08T06:59:59.7+00:00"},
+                "limits": [
+                    {"group": "weekly", "kind": "weekly_all", "percent": 12, "scope": None,
+                     "resets_at": "2026-01-08T06:59:59.7+00:00"},
+                    {"group": "weekly", "kind": "weekly_scoped", "percent": 31, "percent_precise": None,
+                     "scope": {"model": {"display_name": "Fable"}}, "resets_at": "2026-01-08T07:00:00.2+00:00"}]}}})
+        found, warnings = self.records()
+        self.assertEqual([(r["name"], r["scope"], r["used"], r["ts"]) for r in found],
+                         [("weekly", None, 12.4, 1_767_600_000.0), ("weekly, Fable", "Fable", 31, 1_767_600_000.0)])
+        self.assertEqual(len({r["resets_at"] for r in found}), 1)
+        self.assertEqual(warnings, [])
+        text = json.dumps(list(collector.collect(home=str(self.home))))
+        self.assertNotIn("alex@example.com", text)
+        self.assertNotIn("private-id", text)
+
+    def test_a_bad_claude_file_gives_a_warning_without_its_content(self):
+        for content in ('{"key": "secret-text', "[1, 2]", '{"cachedUsageUtilization": [1]}',
+                        '{"cachedUsageUtilization": {"fetchedAtMs": 5, "utilization": {"seven_day": 4, "limits": 1}}}'):
+            with self.subTest(content=content):
+                path = self.claude(content)
+                found, warnings = self.records()
+                self.assertEqual(found, [])
+                self.assertEqual(warnings, ["plan limits not read: %s" % path] if "secret" in content else [])
+
+
+def fx_time(ts):
+    return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+class PlanCase(unittest.TestCase):
+    def setUp(self):
+        self.conn = rows.new_store()
+        self.addCleanup(self.conn.close)
+
+    def add(self, *records, machine="laptop"):
+        hello = {"k": "hello", "schema": store.RECORD_SCHEMA, "collector": "t", "now": NOW, "py": "3"}
+        result = store.ingest(self.conn, machine, [hello, *records, {"k": "bye", "files": 0, "warnings": []}])
+        self.assertEqual((result.complete, result.warnings), (True, []))
+
+
+class PlanTest(PlanCase):
+    def test_current_limit_uses_the_newest_reading_of_all_machines(self):
+        self.add(reading(20, NOW - DAY))
+        self.add(reading(50, NOW - 60, plan_type="pro"), machine="buildbox")
+        data = plan.plan(self.conn, NOW)
+        self.assertEqual(len(data["limits"]), 1)
+        row = data["limits"][0]
+        self.assertEqual((row["used"], row["plan"], row["ended"], row["old"]), (0.5, "pro", False, False))
+        self.assertAlmostEqual(row["elapsed"], 5 / 7, places=3)
+        self.assertAlmostEqual(row["at_reset"], 0.7, places=2)
+        self.assertIsNone(row["full_at"])
+        self.assertEqual(data["past"], [])
+
+    def test_a_pace_above_the_limit_says_when_it_is_full(self):
+        self.add(reading(80, ENDS - WEEK / 2))
+        row = plan.plan(self.conn, ENDS - WEEK / 2 + 60)["limits"][0]
+        self.assertAlmostEqual(row["at_reset"], 1.6)
+        self.assertAlmostEqual(row["full_at"], ENDS - WEEK + WEEK / 2 / 0.8, delta=1)
+
+    def test_no_pace_early_in_a_window(self):
+        self.add(reading(3, ENDS - WEEK + 600))
+        row = plan.plan(self.conn, ENDS - WEEK + 700)["limits"][0]
+        self.assertEqual((row["used"], row["at_reset"], row["full_at"]), (0.03, None, None))
+
+    def test_an_ended_window_has_no_current_use(self):
+        self.add(reading(64, ENDS - DAY))
+        data = plan.plan(self.conn, ENDS + DAY)
+        row = data["limits"][0]
+        self.assertEqual((row["ended"], row["used"], row["at_reset"]), (True, None, None))
+        self.assertEqual([(past["used"], past["at_least"]) for past in data["past"]], [(0.64, True)])
+
+    def test_past_windows_give_the_highest_use(self):
+        old = ENDS - WEEK
+        self.add(reading(90, old - DAY, old), reading(97, old - 3600, old + 60), reading(5, NOW, ENDS),
+                 reading(0, old - 2 * WEEK - 60, old - 2 * WEEK))
+        data = plan.plan(self.conn, NOW)
+        self.assertEqual(data["limits"][0]["used"], 0.05)
+        self.assertEqual([(past["used"], past["at_least"]) for past in data["past"]], [(0.97, False)])
+
+    def test_a_window_that_was_reset_early_ends_at_the_next_one(self):
+        early = NOW - DAY
+        for ts in (early - 60, early + 60):
+            rows.call(self.conn, ts=ts, tool="codex", cost=3.0)
+        self.add(reading(55, early - 600), reading(2, early + 60, early + WEEK))
+        data = plan.plan(self.conn, NOW)
+        self.assertEqual([(row["used"], row["cost"]) for row in data["limits"]], [(0.02, 3.0)])
+        self.assertEqual([tuple(row[key] for key in ("end", "early", "used", "at_least", "cost"))
+                          for row in data["past"]], [(early, True, 0.55, False, 3.0)])
+
+    def test_cost_is_of_the_tool_the_window_and_the_model_of_the_limit(self):
+        for model, ts, cost in (("claude-fable-5-2", NOW - 60, 4.0), ("claude-opus-5-6", NOW - 60, 2.0),
+                                ("claude-opus-5-6", ENDS - WEEK - 60, 50.0), ("mystery", NOW - 60, None)):
+            rows.call(self.conn, ts=ts, model=model, cost=cost)
+        self.add(reading(10, NOW, tool="claude"), reading(20, NOW, tool="claude", scope="Fable"), reading(1, NOW))
+        data = plan.plan(self.conn, NOW)
+        self.assertEqual({(r["tool"], r["name"]): (r["cost"], r["unpriced_calls"]) for r in data["limits"]},
+                         {("claude", "weekly"): (6.0, 1), ("claude", "weekly, Fable"): (4.0, 0),
+                          ("codex", "weekly"): (0.0, 0)})
+        self.assertEqual({r["tool"] for r in plan.plan(self.conn, NOW, tool="codex")["limits"]}, {"codex"})
+
+
+class OldStoreTest(unittest.TestCase):
+    def test_a_store_without_the_table_gets_it_and_keeps_its_rows(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "ledger.db"
+            conn = store.connect(file)
+            rows.call(conn, ts=NOW)
+            conn.execute("DROP TABLE limits")
+            conn.commit()
+            conn.close()
+            conn = store.connect(file)
+            self.addCleanup(conn.close)
+            self.assertEqual(conn.execute("SELECT count(*) FROM limits").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT count(*) FROM calls").fetchone()[0], 1)
+
+
+@unittest.skipUnless(os.name == "posix", "needs a POSIX shell")
+class RefreshTest(PlanCase):
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        (self.root / "bin").mkdir()
+        fake = self.root / "bin" / "claude"
+        fake.write_text(FAKE_CLAUDE, encoding="utf-8")
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        self.log = self.root / "log"
+        patcher = mock.patch.dict(os.environ, {
+            "PATH": str(self.root / "bin") + os.pathsep + "/usr/bin:/bin", "AGENTLEDGER_HOME": str(self.root),
+            "HOME": str(self.root), "FAKE_CLAUDE_LOG": str(self.log), "FAKE_CLAUDE_ANSWER": '{"num_turns": 0}'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def refresh(self, minutes=30, after=0.0, **env):
+        with mock.patch.dict(os.environ, env), mock.patch.object(plan.time, "time", return_value=NOW + after):
+            plan.refresh(self.conn, config.Config(local_name="laptop", claude_plan_minutes=minutes))
+        return len(self.log.read_text().splitlines()) if self.log.exists() else 0
+
+    def test_off_by_default(self):
+        self.assertEqual(config.Config(local_name="laptop").claude_plan_minutes, 0)
+        self.assertEqual(self.refresh(minutes=0), 0)
+
+    def test_asks_once_per_interval(self):
+        self.assertEqual([self.refresh(after=60 * minute) for minute in (0, 10, 20, 30, 40)], [1, 1, 1, 2, 2])
+        self.assertIsNone(plan.last_refresh(self.conn)["error"])
+        self.assertTrue(self.log.read_text().startswith(str(self.root) + "|-p /usage "))
+
+    def test_failures_are_noted_and_do_not_raise(self):
+        for env, words in (({"FAKE_CLAUDE_ANSWER": "not json", "FAKE_CLAUDE_EXIT": "3"}, "no usable answer (exit 3)"),
+                           ({"FAKE_CLAUDE_ANSWER": '{"num_turns": 0, "is_error": true}'}, "reported an error"),
+                           ({"PATH": "/usr/bin:/bin"}, "not installed")):
+            with self.subTest(words=words):
+                self.conn.execute("DELETE FROM meta WHERE key = 'claude_plan'")
+                self.refresh(**env)
+                self.assertIn(words, plan.last_refresh(self.conn)["error"])
+
+    def test_a_model_call_stops_the_requests_for_a_day(self):
+        self.refresh(FAKE_CLAUDE_ANSWER='{"num_turns": 1}')
+        self.assertEqual(plan.last_refresh(self.conn)["error"], plan.MODEL_CALL)
+        self.assertEqual([self.refresh(after=hours * 3600) for hours in (1, 12, 24)], [1, 1, 2])
+
+    def test_sync_asks_for_the_local_machine_only_and_not_for_another_home(self):
+        cfg = config.Config(local_name="laptop", claude_plan_minutes=30)
+        with mock.patch.object(plan, "_ask", return_value=None) as ask:
+            sync.sync(self.conn, cfg, home=str(self.root))
+            ask.assert_not_called()
+            sync.sync(self.conn, cfg)
+            ask.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -140,6 +140,13 @@ section { margin-top: 36px; }
 .ranked .sub { color: var(--muted); font-size: 13px; }
 .meter { height: 8px; border-radius: 0 4px 4px 0; min-width: 1px; forced-color-adjust: none; }
 .meter.zero { background: none !important; }
+.limit .big { font-size: 28px; line-height: 1.2; font-weight: 650; letter-spacing: -.01em; }
+.limit .big small { font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--muted); }
+.gauge { position: relative; height: 10px; border-radius: 5px; background: var(--sunken); forced-color-adjust: none; }
+.gauge i { position: absolute; inset: 0 auto 0 0; border-radius: 5px; background: var(--s1); }
+.gauge i.warn { background: var(--warn); }
+.gauge i.bad { background: var(--bad); }
+.gauge b { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--ink); }
 .strip { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; }
 .strip i { flex-basis: 0; min-width: 2px; forced-color-adjust: none; }
 .strip.thin { height: 4px; margin-top: 4px; justify-content: flex-start; }
@@ -1077,6 +1084,67 @@ function verdicts(counts) {
       "No definition was known when the run started, it says inherit, or the transcript does not name the value"));
 }
 
+const limitName = (row) => row.tool + ", " + row.name;
+
+/** What the pace up to the reading says about the end of the window: [text, kind of the bar]. */
+function paceOf(row) {
+  if (row.used >= 1) return ["Used up until the reset", "bad"];
+  if (row.full_at !== null) {
+    return ["At this pace it is used up on " + clock(row.full_at) + ", before the reset", "warn"];
+  }
+  if (row.at_reset === null) return ["Too early in the window to give a pace", ""];
+  return ["At this pace: " + percent(row.at_reset) + " at the reset", ""];
+}
+
+function limitCard(row) {
+  const value = money(row.cost) + (row.unpriced_calls ? " and " + plural(row.unpriced_calls, "call")
+    + " without a price" : "");
+  const read = age(row.age_s) + ", " + clock(row.read_at);
+  const head = div("head", el("h3", {}, limitName(row)), row.plan && span("muted", "plan " + row.plan));
+  if (row.ended) {
+    return div("card limit", head, div("big", NONE), note("This window ended on " + clock(row.resets_at)
+      + " and there is no reading of the next one. Last reading: " + read + "."));
+  }
+  const [pace, kind] = paceOf(row);
+  return div("card limit", head,
+    div("big", percent(row.used), el("small", {}, " used")),
+    el("div", {class: "gauge", role: "img", "aria-label": percent(row.used) + " used, " + percent(row.elapsed)
+      + " of the time passed"},
+      el("i", {class: kind, style: {width: Math.min(1, row.used) * 100 + "%"}}),
+      el("b", {title: percent(row.elapsed) + " of the time had passed", style: {left: row.elapsed * 100 + "%"}})),
+    el("p", {}, kind && badge(kind === "bad" ? "limit reached" : "too fast", kind), kind && " ", pace),
+    facts(["Resets", clock(row.resets_at)], ["Time passed", percent(row.elapsed) + " at the reading"],
+      ["API list price of the calls", value],
+      ["Reading", row.old ? badge(read, "warn", "Too old to say how much is used now") : read]));
+}
+
+function renderPlan(data) {
+  const {limits, past, refresh} = data.plan;
+  const failed = refresh && refresh.error;
+  if (!limits.length) {
+    return [card("No plan readings", note("Codex writes its plan limits into its transcripts. Claude Code gives them "
+      + "when it is asked: set ", el("code", {}, "claude_plan_minutes"), " in the config."),
+    failed && note("Last try: " + refresh.error + "."))];
+  }
+  return [
+    note("How much of each subscription limit is used, from the newest reading. A limit belongs to an account, so the "
+      + "range and the machine filter do not apply here. The line on a bar is the time that has passed."),
+    failed && div("warning", el("strong", {}, "No new Claude reading"), span("", refresh.error)),
+    el("div", {class: "grid", style: {"--min": "300px"}}, limits.map(limitCard)),
+    past.length > 0 && card("Past windows", table("past-windows", [
+      text("Limit", limitName, {fixed: true}), text("From", (row) => row.start, {fixed: true,
+        cell: (row) => clock(row.start)}),
+      text("To", (row) => row.end, {fixed: true, cell: (row) => clock(row.end) + (row.early ? " (early reset)" : "")}),
+      num("Used", (row) => row.used, percent, {cell: (row) => (row.at_least ? "at least " : "") + percent(row.used)}),
+      text("Last reading", (row) => row.read_at, {optional: true, fixed: true, cell: (row) => clock(row.read_at)}),
+      costColumn({label: "API list price"}),
+    ], past, {by: "To"}), past.some((row) => row.at_least) && note("\"At least\": there is no "
+      + "reading near the end of the window, so the use can have been higher.")),
+    note("The API list price covers the calls in this store. Use in other apps of the same account, such as chat, "
+      + "counts for the plan and is not in it."),
+  ];
+}
+
 function mainCard(row, days, scale) {
   const names = ["default_cost", "other_cost", "none_cost"];
   const others = row.by_model.filter((item) => item.other_cost > 0).map((item) => (item.model || "unknown") + " "
@@ -1560,7 +1628,8 @@ function renderHealth(data) {
 }
 
 const SECTIONS = {
-  spend: ["Spend", renderSpend], routing: ["Routing check", renderRouting], waste: ["Waste", renderWaste],
+  spend: ["Spend", renderSpend], plan: ["Plan", renderPlan], routing: ["Routing check", renderRouting],
+  waste: ["Waste", renderWaste],
   tasks: ["Tasks", renderTasks], sessions: ["Sessions", renderSessions], models: ["Models and effort", renderModels],
   agents: ["Agents and workflows", renderAgents], features: ["Features", renderFeatures],
     health: ["Data health", renderHealth],
@@ -1624,7 +1693,7 @@ function render() {
         ? "The first sync reads all transcripts on this machine and can take a few minutes."
       : "Choose a longer range or clear the filters. Data health below shows what the store has.")));
     for (const id of Object.keys(SECTIONS)) {
-      byId(id).hidden = isEmpty && id !== "health";
+      byId(id).hidden = isEmpty && id !== "health" && !(id === "plan" && data.plan.limits.length);
       byId("menu").querySelector('[href="#' + id + '"]').hidden = byId(id).hidden;
       if (!byId(id).hidden) fill(id);
     }

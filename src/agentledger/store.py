@@ -55,6 +55,9 @@ def connect(db_file: Optional[Union[str, Path]] = None) -> sqlite3.Connection:
         raise sqlite3.DatabaseError(
             "the store %s has schema %s and this version of agentledger needs schema %s. Move the file away and "
             "run `agentledger sync`: the store is built again from the transcripts" % (target, found, SCHEMA_VERSION))
+    elif conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'limits'").fetchone() is None:
+        # A store of an older version. A table that is new and empty needs no other schema number.
+        conn.executescript(_SCHEMA_FILE.read_text(encoding="utf-8"))
     return conn
 
 
@@ -196,6 +199,8 @@ _KINDS: Dict[str, Tuple[str, Tuple[_Column, ...]]] = {
             + _columns(_int, "agents") + _columns(_real, "duration_ms") + _columns(_time, "start_ts")),
     "event": ("events", _columns(_text, "thread", "prompt", "type", "s")
               + _columns(_time, "ts") + _columns(_real, "n")),
+    "limit": ("limits", _columns(_text, "name", "scope", "plan") + _columns(_int, "window_min")
+              + _columns(_real, "used") + _columns(_time, "resets_at", "ts")),
 }
 RECORD_TABLES = tuple(table for table, _ in _KINDS.values())
 

@@ -55,6 +55,7 @@ spawn   {k, tool, id, thread, call, prompt, ts, kind, agent_type, req_model, req
          background, label, run, child, status}
 run     {k, tool, id, thread, name, status, agents, duration_ms, start_ts}
 event   {k, tool, id, thread, prompt, ts, type, n, s}
+limit   {k, tool, id, name, scope, plan, window_min, used, resets_at, ts}   # section 3.5
 definition {k, tool, id, scope, name, model, effort, path, mtime}        # section 3.4
 ```
 
@@ -101,6 +102,10 @@ A `definition` says which model and effort the user has set, so that reports can
 - `id` is `<scope>:<name>`. `model` and `effort` are the values as written, or `null`, masked like prompt text and cut at 100 characters. `path` is the file, `mtime` its change time.
 - The collector emits every definition on every run, whatever `since` is. A definition has no `mirror` and no `src_ts`.
 - The hub keeps the history of each definition per machine (section 5.1), so that a report can use the definition that was in force when a call ran.
+
+### 3.5 Limit records
+
+One reading of a plan limit: `used` percent (0 to 100) of a window of `window_min` minutes that ends at `resets_at`. `name` names the limit of the tool (`weekly`, `5 hours`, or `weekly, NAME` for a limit of one model family, whose name is `scope`). Providers give the end of one window with some seconds of difference, so `resets_at` is rounded to the minute. The id is made of name, end and time. A provider can start a new window before the end of the old one; the old window then ends in the report where the new one starts, so no call counts in two windows of one limit.
 
 ## 4. Parsing rules
 
@@ -172,7 +177,7 @@ Roots: `$CODEX_HOME` or `~/.codex`, folders `sessions/` and `archived_sessions/`
 - `session_meta.payload.git.branch`, when present, is `thread.branch`.
 - `compacted`: `compaction`.
 - `spawn_agent` call: `spawn` with `agent_type`, `req_model = model`, `req_effort = reasoning_effort`, `label = task_name`. `spawn.child` is the thread id in the `SubAgentActivity` item whose id is the call id of the spawn, and stays empty without such an item: the hub then finds the spawn of a child thread and keeps it in `threads.spawn` (section 5.3). Codex spawns have no status.
-- Rate limit and credit fields are not read (section 11).
+- `rate_limits` of a `token_count` event gives one `limit` record (section 3.5) for `primary` and one for `secondary`, when they have a percent, a window length and an end. In one file, a reading is kept when the percent or the end differs from the reading before it, and the last one is always kept, because it says how new the figure is. A `limit_name`, or a `limit_id` other than `codex`, becomes the `scope`. Credit fields are not read (section 11).
 
 ### 4.3 Antigravity
 
@@ -188,7 +193,9 @@ Roots: `~/.gemini/antigravity` and `~/.gemini/antigravity-cli`. A conversation i
 - `spawn.child`: a later `GENERIC` line with status `DONE` names the conversation of the first spawn that still waits for one, in the order of the calls, when its content has a line that starts with `Created the following subagent:` and an object with a `conversationId` follows. A tool result that only quotes these words (a search hit, a file that holds them) is not such a line. Only an id in UUID form counts. A created line whose object cannot be read uses up its spawn, whose `child` stays `null`. A `GENERIC` line with status `ERROR` closes the first waiting spawn only when the last model step called nothing but `invoke_subagent`. An id that already has a spawn is ignored. Measured on one machine: 20 of 81 conversations were subagents; each was named by exactly one created line, its first line named that parent as sender, and the k-th created line belonged to the k-th call in all 20; the words stood at the start of a line in all 20 and were in none of the other 6,656 lines. No failed `invoke_subagent` call and no subagent of a subagent was found, so the rule for errors is a guess.
 - No other file under `~/.gemini` is opened or listed: the folder also holds credentials.
 
-### 4.4 Definitions
+### 4.4 Definitions and Claude's plan limits
+
+Claude Code writes no plan limit into a transcript. It keeps its last reading in `.claude.json` (in the home folder, or in `$CLAUDE_CONFIG_DIR` when that is set), under `cachedUsageUtilization`: the time `fetchedAtMs`, the windows `five_hour` and `seven_day`, and in `limits` the weekly limits of one model family. The collector makes `limit` records of these and takes no other key: the file also holds account data. A file that cannot be read gives a warning with its path only.
 
 | Tool | Scope | Source | Keys read |
 |---|---|---|---|
@@ -205,7 +212,7 @@ SQLite file `$XDG_DATA_HOME/agentledger/ledger.db` (default `~/.local/share/agen
 
 ### 5.1 Tables
 
-`src/agentledger/schema.sql` is the source of truth. One table per record kind (`calls`, `prompts`, `threads`, `spawns`, `runs`, `events`) with the fields of section 3 plus `machine`, `mirror`, `src_ts`; primary key `(tool, id)`. Token columns are `in_tok`, `cr_tok`, `cw_tok`, `cw1h_tok`, `out_tok`, `think_tok`. `prompts.flags` is a sorted, comma-separated string. Also, in short form:
+`src/agentledger/schema.sql` is the source of truth. One table per record kind (`calls`, `prompts`, `threads`, `spawns`, `runs`, `events`, `limits`) with the fields of section 3 plus `machine`, `mirror`, `src_ts`; primary key `(tool, id)`. Token columns are `in_tok`, `cr_tok`, `cw_tok`, `cw1h_tok`, `out_tok`, `think_tok`. `prompts.flags` is a sorted, comma-separated string. Also, in short form:
 
 ```
 machines(name PK, kind, target, last_ok_at, last_try_at, last_status, remote_now, collector, py,
@@ -214,7 +221,8 @@ files(machine, path, tool, size, mtime, lines, bad_lines, skipped, seen_at, PRIM
 prices(pattern PK, input, output, cache_read, cache_write, cache_write_1h,
        long_over, long_in_mult, long_out_mult, fast_mult, source, as_of)
 mirror_alias(mirror PK, machine)
-meta(key PK, value)            # schema version, price table hash, unfinished_sync, definitions_read:<machine>
+meta(key PK, value)            # schema version, price table hash, unfinished_sync, claude_plan (last /usage run),
+                               # definitions_read:<machine>
 definitions(machine, tool, id, first_seen, last_seen, since, until, mtime, scope, name, model, effort, path,
             current, PRIMARY KEY(machine, tool, id, first_seen))
 ```
@@ -304,11 +312,12 @@ Costs are stored per call and recomputed for all rows when the price table chang
 - Full read: the change time of a file does not show every way in which a transcript can arrive (a folder that is moved in keeps the times of its files; a folder that could not be read becomes readable; a clock is set back). So each machine gets a read of every file when its last such read is older than `full_read_days` (default 1; 0 turns this off). A machine whose first read had a `--days` limit keeps that limit until `sync --full` runs once.
 - Clock: when the clock value of a machine is lower than at its last complete sync, the stored position is dropped, so that the next sync reads every file. A clock value that is not a number from 0 to 10^11 is not stored, with the same result.
 - Notes: a complete sync returns, and stores in `machines.notes`, what it could not read: the count of files per reason, the warnings of the collector and of the store, and a clock that went back. A file that was not read counts until a read of every file no longer finds it. The command line prints the notes under the machine, `doctor` and the dashboard show them.
+- With `claude_plan_minutes` above 0, a sync of the local machine first runs `claude -p /usage` (no tools, no settings, no saved session, 45 seconds at most) when the last such run is older than that. Claude Code then renews the reading that the collector takes. A failure is noted and shown with the limits; it never stops a sync.
 - A run without the `bye` line is rolled back and reported; `since` does not move.
 - A machine that cannot be reached is reported as skipped. Reports show the age of each machine's data.
 - Report commands sync only the machines whose last try is older than `auto_sync_minutes`, each judged by its own time. A try that failed counts, so a machine that is off does not make every command wait.
 - Rows are never deleted when a source file disappears.
-- Definition records (section 3.4) are read on every run. They do not count in the number of records that a sync reports as read.
+- Definition records (section 3.4) and the plan reading of Claude are read on every run. They do not count in the number of records that a sync reports as read.
 - Timers never use `ssh`. A timer (the dashboard server's own, section 8.3) syncs the local machine only. Remote machines are read when a person runs a command, opens or refreshes the dashboard, or presses its Sync button. An `ssh` key can sit behind a password manager that asks for approval; a prompt must appear only while the person is there.
 
 ## 8. Reports
@@ -318,6 +327,7 @@ Commands (all report commands take `--days N`, `--machine`, `--tool`, `--json`; 
 ```
 agentledger                  today, yesterday, 7 days; by machine, tool, model; data age
 agentledger sync [--days N] [--full]
+agentledger plan             plan limits: percent used, pace, reset time, past windows
 agentledger models           model × effort × role: calls, cost, context per call, cache hit, outcomes
 agentledger turns            most expensive turns, with outcome flags
 agentledger sessions         sessions by cost;  agentledger session <id>  turn by turn
@@ -354,7 +364,7 @@ Comparisons between models are descriptive. Harder work usually goes to the larg
 
 ### 8.2 Dashboard
 
-One HTML page, rendered from the store. Order: (1) spend: totals, data age per machine, spend over time by model, machine, tool or role; (2) routing check; (3) waste: rebuilds by cause, cache hit rate, context sizes, the most expensive turns; then tasks, sessions, the model and effort table, agents and workflows, features, data health. The page opens on the last 7 days. Light and dark themes follow the system.
+One HTML page, rendered from the store. Order: plan limits stand after spend. (1) spend: totals, data age per machine, spend over time by model, machine, tool or role; (2) routing check; (3) waste: rebuilds by cause, cache hit rate, context sizes, the most expensive turns; then tasks, sessions, the model and effort table, agents and workflows, features, data health. The page opens on the last 7 days. Light and dark themes follow the system.
 
 The page works in two modes. Written by `agentledger html`, it holds its data and makes no request. Served by `agentledger serve`, it loads `/api/dashboard` for the chosen range, machine and tool, shows the state of a running sync, and has a Sync button. The served page keeps these choices and the chart switch in its address (`/?days=30&machine=NAME&tool=NAME&by=effort`), so a reload, a bookmark and the back button keep them. The server renders `GET /` with the range, machine and tool of the address already applied; a value that it cannot use gives the default, never an error.
 
@@ -365,7 +375,7 @@ The page works in two modes. Written by `agentledger html`, it holds its data an
 
 ## 9. Privacy and security
 
-- Everything stays on the user's machines. No telemetry, no network call except the user's own `ssh`.
+- Everything stays on the user's machines. No telemetry, no network call except the user's own `ssh` and, only when `claude_plan_minutes` is set, Claude Code's own `/usage` request.
 - The store holds token counts, ids, paths, titles and (unless `store_text = no`) a 200-character preview of each human prompt. Previews, titles, labels, command names, error texts and definition values pass a mask for common secret shapes: private key blocks, API keys and tokens with a known prefix, JWTs, `Bearer` and `Basic` values, a password in a URL, a value after a label such as `password=`, `token:`, `passphrase=`, `private_key:`, `DB_PASS=` or `credentials=` (also inside escaped JSON), a value after a flag such as `--password` or `--auth-token`, the password in `-u USER:PASSWORD`, and the value of a `Cookie` or `Set-Cookie` header. A preview is made from the first 2,000 characters of a prompt; the mask runs before the cut to 200, and a last word that the 2,000-character window cuts in two is dropped, so half a secret cannot pass. The mask is a filter for common shapes, not a guarantee: a secret with no known shape stays. `store_text = no` stores no prompt text at all.
 - The server binds to 127.0.0.1, answers only requests whose `Host` is a loopback name, sends no CORS headers, and has no endpoint that changes data except `POST /api/sync`, which needs a custom request header that a cross-site form cannot send. It has no password: another user account on the same machine can read the page and can start a sync, so do not run it on a shared machine. An access token comes before a public release.
 - The page runs one script and no other: the content policy (response header, and a `<meta>` tag for a saved page) names that script by its SHA-256 hash, the page has no handler in an attribute, and it never turns text into HTML. A link to a pull request shows the short label `#N` only for a pull request address on github.com; any other address shows its host name.
@@ -381,7 +391,7 @@ The page works in two modes. Written by `agentledger html`, it holds its data an
 pyproject.toml            no dependencies; console script
 src/agentledger/
   collector.py            self-contained; also sent to remotes
-  schema.sql  store.py  config.py
+  schema.sql  store.py  config.py  plan.py
   prices.py  prices.json  derive.py  sync.py
   reports.py  cli.py  server.py  page.html  service.py
 tests/                    unittest; fixtures built by tests/make_fixtures.py
@@ -393,7 +403,7 @@ docs/DESIGN.md
 
 ## 11. Not in this version
 
-- Plan limit and credit readings (Codex writes them in each rollout).
+- Credit balances and spend caps of a plan.
 - Pull request outcome (merged, CI state, review rounds) through the user's own `gh`. It would be the tool's only network use, so it will be opt-in.
 - A user rating per session or turn (`agentledger rate`), which would give a real outcome label.
 - A menu bar item, a weekly digest, alerts and budgets.
@@ -414,6 +424,9 @@ docs/DESIGN.md
 - The price table matched Claude Code's own cost figures to the cent for three models in that check. For other tools there is no such record to test against.
 - Codex writes two running totals. The one inside its usage records agrees with the per-call numbers in every file that was checked. The one in its `token_count` events also counts other threads in some files and is not used.
 - An agent type can have a definition in a project folder or a plugin. The routing check reads only the user-level files, so such a type shows as not defined.
+- A plan limit is read as the limit of one account per tool. With two accounts, the newest reading of either one shows.
+- Claude's plan percent includes use outside Claude Code, so it does not match the cost of the calls in the store.
+- `claude_plan_minutes` needs a version of Claude Code whose `/usage` works in print mode. The answer must say that no model turn ran; if one ran, the next try is a day later.
 - The routing check knows a definition only from the time the tool first read it. For the first row that is the change time of the file, which is also the last time any other key of that file changed. Earlier calls get no verdict.
 - Antigravity writes no cache write count, no thinking count, no folder, no branch and no tool name. Its model names can have endings that are not an effort level; such a name is priced by its longest matching prefix, or shows as unpriced. A name with `-tiered` is never priced by the pattern of the model without it (section 6).
 - A session in a detached checkout has no branch. It joins a branch's task only when its folder had exactly one branch (section 8.1); otherwise it is grouped by folder.
@@ -444,13 +457,14 @@ collector.py   self-contained: standard library only, imports nothing from this 
 
 config.py      paths(), load(), add_machine(), remove_machine(), check_machine()      (see the file)
                default_name() -> str        the machine name when the config gives none
-               Config fields: local_name, store_text, auto_sync_minutes, full_read_days, machines, prices
+               Config fields: local_name, store_text, auto_sync_minutes, full_read_days,
+               claude_plan_minutes, machines, prices
                set_price(prefix, values, config_file=None) -> None      write or replace one [price:PREFIX] section
                check_price_value(key, value) -> None        raise ValueError unless the number can be that price key
                remove_price(prefix, config_file=None) -> bool
 
 store.py       connect(db_file=None) -> sqlite3.Connection
-                   A complete store is opened without a write. A store of another schema version is refused.
+                   A complete store is opened without a write; one of 0.1.0 gets the table `limits` first. A store of another schema version is refused.
                is_demo(conn) -> bool        True for a store with invented data, which is never synced
                ingest(conn, machine, records) -> IngestResult
                    Applies section 5.2 in one transaction. `records` is an iterable of dicts as collect()

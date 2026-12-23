@@ -93,7 +93,7 @@ def sync(conn: sqlite3.Connection, cfg: Config, only: Optional[Sequence[str]] = 
     Raises ValueError, before anything is read, for a machine name that is not configured, a price in the
     configuration that cannot be used, and a store with demo data.
     """
-    from . import collector, derive, prices, store
+    from . import collector, derive, plan, prices, store
 
     if store.is_demo(conn):
         raise ValueError("this store holds demo data: it is never synced")
@@ -104,6 +104,8 @@ def sync(conn: sqlite3.Connection, cfg: Config, only: Optional[Sequence[str]] = 
         if not free:
             return [SyncResult(m.name, False, "busy: another sync is running") for m in machines]
         _register(conn, cfg)
+        if home is None and any(m.kind == "local" for m in machines):
+            plan.refresh(conn, cfg)
         mark_unfinished(conn, True)
         now = time.time()
         since = {m.name: _since(conn, m.name, full, days, now, collector.VERSION, cfg.full_read_days)
@@ -415,8 +417,8 @@ def _ingest(conn: sqlite3.Connection, store, run: _Run, note: Callable[[str], No
     else:
         conn.execute("UPDATE machines SET last_try_at = ?, last_status = ? WHERE name = ?", (now, status[:300], name))
     conn.commit()
-    # Definitions come with every run, so they do not count as something new that was read.
-    records = (sum(count for kind, count in result.counts.items() if kind != "definition")
+    # Definitions and plan readings come with every run, so they do not count as something new that was read.
+    records = (sum(count for kind, count in result.counts.items() if kind not in ("definition", "limit"))
                if result is not None and result.complete else 0)
     return SyncResult(name, status == "ok", status[:300], records, run.seconds + (time.time() - started), notes)
 

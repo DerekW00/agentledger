@@ -1,6 +1,6 @@
 -- agentledger store, schema 1. See docs/DESIGN.md sections 3 and 5.
 --
--- Record tables (calls, prompts, threads, spawns, runs, events) have primary key (tool, id).
+-- Record tables (calls, prompts, threads, spawns, runs, events, limits) have primary key (tool, id).
 -- machine, mirror and src_ts describe the source copy that won (DESIGN 5.2):
 --   machine  name of the machine the record belongs to, or 'mirror:<folder>' for an unmatched mirror
 --   mirror   '<reporting machine>:<mirror folder>' when the winning copy came from a mirror folder, else NULL
@@ -187,6 +187,23 @@ CREATE TABLE IF NOT EXISTS events (
   src_ts  REAL,
   -- derived
   root_prompt TEXT,
+  PRIMARY KEY (tool, id)
+) WITHOUT ROWID;
+
+-- Readings of plan limits (DESIGN 3.5). A limit belongs to an account, not to a machine.
+CREATE TABLE IF NOT EXISTS limits (
+  tool       TEXT NOT NULL,
+  id         TEXT NOT NULL,
+  name       TEXT,                      -- names one limit of the tool, for example 'weekly' or 'weekly, Fable'
+  scope      TEXT,                      -- the model family that the limit is for; NULL: all models
+  plan       TEXT,
+  window_min INTEGER,                   -- length of the window
+  used       REAL,                      -- percent
+  resets_at  REAL,                      -- end of the window
+  ts         REAL,                      -- when the tool got the reading
+  machine    TEXT NOT NULL,
+  mirror     TEXT,
+  src_ts     REAL,
   PRIMARY KEY (tool, id)
 ) WITHOUT ROWID;
 

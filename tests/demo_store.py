@@ -260,6 +260,25 @@ def _definitions(now: float, at: float) -> List[Dict[str, Any]]:
     return found
 
 
+def _limits(now: float) -> List[Dict[str, Any]]:
+    """Plan readings: past weeks and the current one. Claude's all-model limit runs ahead of its time."""
+    week, found = 7 * DAY, []
+    for tool, scope, plan, left, now_used, past in (
+            ("codex", None, "pro", 2.5, 41.0, (88.0, 63.0, 72.0)),
+            ("claude", None, None, 3.0, 74.0, (91.0, 100.0)), ("claude", "Fable", None, 3.0, 22.0, (35.0, 48.0))):
+        for back, used in enumerate((now_used,) + past):
+            ends = round((now + left * DAY - back * week) / 60.0) * 60.0
+            last = min(now - 4 * MINUTE, ends - HOUR)
+            for step in range(8, -1, -1):
+                ts = last - step * (last - ends + week) / 9
+                name = "weekly" + (", " + scope if scope else "")
+                found.append({"k": "limit", "tool": tool, "id": "%s:%d:%.3f" % (name, ends, ts), "name": name,
+                              "scope": scope, "plan": plan, "window_min": 10080,
+                              "used": round(used * (9 - step) / 9, 1), "resets_at": ends, "ts": ts,
+                              "mirror": None, "src_ts": ts})
+    return found
+
+
 def _ingest(conn: sqlite3.Connection, machine: str, records: List[Dict[str, Any]], at: float) -> None:
     hello = {"k": "hello", "schema": store.RECORD_SCHEMA, "collector": "demo", "now": at, "py": "3.12.0"}
     with mock.patch.object(store, "time", _Clock(at)):
@@ -295,7 +314,8 @@ def build(conn: sqlite3.Connection, now: Optional[float] = None, sessions_per_da
                 if start < end:
                     made.session(made.random.choice(tools), start, end)
         definitions = _definitions(now, now) if machine == LOCAL else []
-        _ingest(conn, machine, made.records + _files(machine) + definitions, end)
+        _ingest(conn, machine, made.records + _files(machine) + definitions
+                + (_limits(now) if machine == LOCAL else []), end)
     prices.load_prices(conn)
     derive.derive(conn)
     _machine(conn, LOCAL, "local", None, now - 4 * MINUTE, now - 4 * MINUTE, "ok")

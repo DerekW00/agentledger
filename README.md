@@ -13,7 +13,8 @@ It answers these questions, most important first:
    commands, effort modes)?
 
 Everything stays on your machines. There is no telemetry and no call to any provider API. The only network use
-is your own `ssh` to the machines you add.
+is your own `ssh` to the machines you add. One setting, off by default, also lets Claude Code itself ask for your
+plan use (see [Plan limits](#plan-limits)).
 
 ![The dashboard with invented demo data](docs/dashboard.png)
 
@@ -116,7 +117,8 @@ of the old target stay in the store under the same name.
 
 | Command | Shows |
 |---|---|
-| `agentledger` | Summary: today, yesterday, 7 days, 30 days; data age per machine |
+| `agentledger` | Summary: plan limits; today, yesterday, 7 days, 30 days; data age per machine |
+| `agentledger plan` | Plan limits: percent used, time passed, pace, reset time; past windows |
 | `agentledger summary` | Totals by day, machine, tool, model, role and effort |
 | `agentledger models` | Model and effort: calls, cost, context size, cache hit rate, turn outcomes |
 | `agentledger turns` | The most expensive turns, with outcome signals |
@@ -180,6 +182,25 @@ the definition of that day.
 context. The report gives the cause it can see: a compaction, a model change, or an idle gap longer than the
 cache lifetime.
 
+## Plan limits
+
+`agentledger plan` and the Plan section of the dashboard show how much of each subscription limit is used, when it
+resets, and where the use ends at the reset if the pace stays the same. They also list past windows with the
+highest percent that was read.
+
+- **Codex** writes its limits into every transcript, so nothing has to be set, and past weeks are there from the
+  first sync.
+- **Claude Code** writes no limit into its transcripts. It keeps its last reading in `~/.claude.json`, and renews it
+  only when somebody opens `/usage`. The collector takes that reading (and no other key of the file). To keep it
+  fresh, set `claude_plan_minutes = 30`: a sync of this machine then runs Claude Code's own `/usage` command at most
+  every 30 minutes. That is a request from Claude Code to Anthropic. It uses no model and no tokens. It is off by
+  default. Past windows start when the readings start.
+- **Antigravity** keeps no limit on disk that the tool knows of.
+
+A limit belongs to an account, so the readings of all machines go together: use one account per tool. The percent is
+the provider's own figure. It also counts use that is in no transcript, such as chat in the Claude app, so it can
+rise while the cost in the store does not.
+
 ## Configuration
 
 The config file is `~/.config/agentledger/config.ini`. The store is `~/.local/share/agentledger/ledger.db`.
@@ -191,6 +212,7 @@ local_name = laptop
 store_text = yes
 auto_sync_minutes = 10
 full_read_days = 1
+claude_plan_minutes = 0
 
 [machine:buildbox]
 ssh = alex@buildbox
@@ -204,7 +226,8 @@ cache_write = 1.25
 
 `local_name` is the name of this machine in the store. Without it the name is the computer name (macOS) or the
 host name. Set it: a machine with a new name is a new machine in the reports. `full_read_days = 0` turns the
-daily read of every file off.
+daily read of every file off. `claude_plan_minutes` is how often Claude Code is asked for a new plan reading; `0` is
+never (see [Plan limits](#plan-limits)).
 
 `store_text = no` takes effect at the next sync: the collector then sends no prompt text, and the sync removes
 the previews that are already in the store.
@@ -235,7 +258,8 @@ set one (`agentledger prices set gemini-4-hydrogen-tiered --input N --output N`)
   itself.
 - A CSV export puts a `'` before a text cell that starts with `=`, `+`, `-` or `@`, so that a spreadsheet does
   not read it as a formula.
-- From settings files the collector takes the model and effort keys only.
+- From settings files the collector takes the model and effort keys only, and from `~/.claude.json` the plan usage
+  only.
 
 ## How it works
 
@@ -280,7 +304,7 @@ record contract, the parsing rules and the accounting rules.
   keep the old name and new rows get the new one. No call is counted twice.
 - A new version of agentledger reads every file again. It can correct a stored token count upward, not downward.
   A release that needs more says so: move the store file away and sync.
-- Plan limits and credit balances are not read.
+- Credit balances and spend caps are not read.
 
 ## Development
 

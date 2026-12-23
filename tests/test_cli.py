@@ -137,6 +137,27 @@ class ReportCommandTest(CliCase):
             self.assertEqual(out.splitlines()[-len(note):], note, command)
             self.assertIn("unpriced", json.loads(self.ok(command, "--no-sync", "--json")))
 
+    def test_plan(self):
+        self.assertIn("No plan readings", self.ok("plan", "--no-sync"))
+        self.fill()
+        self.assertNotIn("Plan limits", self.ok("--no-sync"))
+        week = 7 * 86400
+        for tool, used, ends, ts in (("codex", 40.0, self.now + week / 2, self.now),
+                                     ("claude", 70.0, self.now - 3600, self.now - 7200)):
+            self.conn.execute("INSERT INTO limits (tool, id, name, window_min, used, resets_at, ts, machine) "
+                              "VALUES (?, 'a', 'weekly', 10080, ?, ?, ?, 'laptop')", (tool, used, ends, ts))
+        self.conn.execute("INSERT INTO meta VALUES ('claude_plan', ?)",
+                          (json.dumps({"at": 1, "wait": 1, "error": "no answer"}),))
+        self.conn.commit()
+        out = self.ok("plan", "--no-sync")
+        self.assertRegex(out, r"codex +weekly +40% +50% +80%")
+        self.assertRegex(out, r"claude +weekly +ended")
+        self.assertRegex(out, r"Past windows\n.*\nclaude +weekly .* 70%")
+        self.assertIn("No new Claude reading: no answer", out)
+        self.assertIn("Plan limits", self.ok("--no-sync"))
+        self.assertNotIn("claude", self.ok("plan", "--no-sync", "--tool", "codex").split("No new")[0])
+        self.assertEqual(json.loads(self.ok("plan", "--no-sync", "--json"))["limits"][1]["used"], 0.4)
+
     def test_tables_fit_the_terminal(self):
         self.fill()
         with mock.patch.dict(os.environ, {"COLUMNS": "80"}):

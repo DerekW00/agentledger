@@ -24,7 +24,7 @@ from collections import Counter, defaultdict
 from functools import cached_property
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from . import __version__, prices, sync
+from . import __version__, plan, prices, sync
 
 Row = Dict[str, Any]
 Key = Tuple[str, str]
@@ -48,7 +48,7 @@ SUCCESS_STATUSES = frozenset((
     "completed", "complete", "success", "succeeded", "ok", "done", "async_launched", "remote_launched",
     "teammate_spawned", "launched", "started", "running", "in_progress",
 ))
-STORE_TABLES = ("calls", "prompts", "threads", "spawns", "runs", "events", "definitions", "files", "machines",
+STORE_TABLES = ("calls", "prompts", "threads", "spawns", "runs", "events", "limits", "definitions", "files", "machines",
                 "mirror_alias", "prices")
 DEFINITION_TOOLS = ("claude", "codex")  # the tools whose definition files the collector reads
 ALIAS_TOOLS = ("antigravity",)  # a spawn asks for an alias, such as "pro", that no model id has to contain
@@ -1713,7 +1713,7 @@ def dashboard(conn: sqlite3.Connection, days: int = 7, machine: Optional[str] = 
     Keys: ``meta`` (``generated_at``, ``days``, ``start``, ``end``, ``machine``, ``tool``, ``machines_available``,
     ``tools_available``, ``tz``, ``version``) and ``overview``, ``summary``, ``models``, ``turns`` (100 rows),
     ``sessions`` (100 rows), ``tasks`` (50 rows), ``agents``, ``routing``, ``features``, ``efficiency``, ``health``:
-    each the dict of that report.
+    each the dict of that report, and ``plan`` (as in ``plan.plan``; it does not depend on the range or the machine).
     """
     start, end = period(days, now)
     scan = _scan_calls(conn)
@@ -1726,6 +1726,7 @@ def dashboard(conn: sqlite3.Connection, days: int = 7, machine: Optional[str] = 
             "sessions": _sessions(scope, 100), "agents": _agents(scope, 50), "features": _features(scope),
             "efficiency": _efficiency(scope), "tasks": _tasks(scope, 50), "routing": _routing(scope), "health": state,
         }
+    data["plan"] = plan.plan(conn, end, tool)
     data["overview"] = recent if recent is not None else overview(conn, end, machine, tool)
     data["meta"] = {
         "generated_at": end, "days": days, "start": start, "end": end, "machine": machine, "tool": tool,

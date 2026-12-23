@@ -23,7 +23,7 @@ import time
 from typing import Any, BinaryIO, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 SCHEMA = 1
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 TOOLS = ("claude", "codex", "antigravity")
 PREVIEW_CHARS = 200
 _MASK_WINDOW = 2000
@@ -830,6 +830,7 @@ class _CodexParser:
         self.spawns: Dict[str, Record] = {}
         self.children: Dict[str, str] = {}
         self.events: Dict[str, Record] = {}
+        self.limits: Dict[str, List[Record]] = {}
         self.top = {
             "session_meta": self._session_meta, "turn_context": self._turn_context,
             "token_usage_record": self._usage_record, "compacted": self._compacted,
@@ -908,6 +909,7 @@ class _CodexParser:
 
     def _token_count(self, payload: Record, ts: Optional[float]) -> None:
         """Usage in the form that older versions wrote; used only when the file has no usage records."""
+        self._plan_limits(_dict(payload.get("rate_limits")), ts)
         info = _dict(payload.get("info"))
         usage, total = _dict(info.get("last_token_usage")), info.get("total_token_usage")
         if not usage or (total is not None and total == self.last_total):
@@ -917,6 +919,29 @@ class _CodexParser:
         if ident in self.old_calls:
             ident += ":%d" % _count(_dict(total).get("total_tokens"))
         self.old_calls.setdefault(ident, self._call(ident, payload, usage, ts))
+
+    def _plan_limits(self, given: Record, ts: Optional[float]) -> None:
+        """Keep a reading when it differs from the one before it, and the last one, which says how new it is."""
+        if ts is None:
+            return
+        scope = _short(given.get("limit_name"), 100)
+        ident = _str(given.get("limit_id"))
+        if scope is None and ident not in (None, "codex"):
+            scope = _short(ident, 100)
+        for key in ("primary", "secondary"):
+            window = _dict(given.get(key))
+            length, ends = _count(window.get("window_minutes")), _num(window.get("resets_at"))
+            if ends is None and _num(window.get("resets_in_seconds")) is not None:
+                ends = ts + (_num(window.get("resets_in_seconds")) or 0.0)
+            reading = _limit("codex", scope, _short(given.get("plan_type"), 100), length,
+                             _num(window.get("used_percent")), ends, ts)
+            if reading is None:
+                continue
+            kept = self.limits.setdefault(reading["name"], [])
+            if len(kept) > 1 and all((old["used"], old["resets_at"]) == (reading["used"], reading["resets_at"])
+                                     for old in kept[-2:]):
+                kept.pop()
+            kept.append(reading)
 
     def _task_started(self, payload: Record, ts: Optional[float]) -> None:
         ident = _str(payload.get("turn_id")) or "%s:%s" % (self.ident, ts)
@@ -1016,6 +1041,8 @@ class _CodexParser:
         records = [own]
         for group in (self.prompts, self.calls or self.old_calls, self.spawns, self.events):
             records.extend(group.values())
+        for readings in self.limits.values():
+            records.extend(readings)
         return _stamp(records, None, self.first_ts)
 
 
@@ -1340,6 +1367,64 @@ def _definitions(tool: str, root: str, warnings: List[str]) -> Iterator[Record]:
                    "model": model, "effort": effort, "path": _str(path), "mtime": mtime}
 
 
+# ---- plan limits ------------------------------------------------------------------------------------------
+
+_LIMIT_FILE_BYTES = 32 << 20
+_WINDOWS = {300: "5 hours", 1440: "daily", 10080: "weekly", 43200: "monthly"}
+
+
+def _limit(tool: str, scope: Optional[str], plan: Optional[str], window_min: int, used: Optional[float],
+           resets_at: Optional[float], ts: float) -> Optional[Record]:
+    """One reading, or None when it does not say how much is used until when."""
+    if used is None or resets_at is None or window_min <= 0:
+        return None
+    ends = round(resets_at / 60.0) * 60.0  # the same end is given with some seconds of difference
+    name = _WINDOWS.get(window_min, "%d minutes" % window_min) + (", " + scope if scope else "")
+    return {"k": "limit", "tool": tool, "id": "%s:%d:%.3f" % (name, ends, ts), "name": name, "scope": scope,
+            "plan": plan, "window_min": window_min, "used": used, "resets_at": ends, "ts": ts, "mirror": None,
+            "src_ts": ts}
+
+
+def _claude_limits(path: str, warnings: List[str]) -> Iterator[Record]:
+    """Yield the last reading that Claude Code keeps. The file also holds account data: no other key may leave here."""
+    try:
+        with _open_regular(path) as handle:
+            raw = handle.read(_LIMIT_FILE_BYTES + 1)
+        if len(raw) > _LIMIT_FILE_BYTES:
+            raise ValueError("too large")
+        kept = _dict(_dict(json.loads(raw)).get("cachedUsageUtilization"))
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    except (Skip, OSError, ValueError, RecursionError):
+        warnings.append("plan limits not read: %s" % _str(path))
+        return
+    ts, found = _num(kept.get("fetchedAtMs")), _dict(kept.get("utilization"))
+    if ts is None:
+        return
+    for key, window_min in (("five_hour", 300), ("seven_day", 10080)):
+        given = _dict(found.get(key))
+        used = _num(given.get("utilization_precise"))
+        reading = _limit("claude", None, None, window_min, _num(given.get("utilization")) if used is None else used,
+                         _ts(given.get("resets_at")), ts / 1000.0)
+        if reading is not None:
+            yield reading
+    for given in map(_dict, _list(found.get("limits"))):
+        scope = _short(_dict(_dict(given.get("scope")).get("model")).get("display_name"), 100)
+        if scope is None or given.get("group") != "weekly":
+            continue
+        used = _num(given.get("percent_precise"))
+        reading = _limit("claude", scope, None, 10080, _num(given.get("percent")) if used is None else used,
+                         _ts(given.get("resets_at")), ts / 1000.0)
+        if reading is not None:
+            yield reading
+
+
+def _claude_state_file(home: Optional[str], root: str) -> str:
+    """Claude Code keeps this file next to its settings folder, or inside it when the user moved that folder."""
+    moved = home is None and bool(os.environ.get("CLAUDE_CONFIG_DIR"))
+    return os.path.join(root if moved else os.path.dirname(root), ".claude.json")
+
+
 # ---- the run ----------------------------------------------------------------------------------------------
 
 class _Job(NamedTuple):
@@ -1478,7 +1563,8 @@ def _read_job(job: _Job, since: float) -> Tuple[List[Record], Optional[Record]]:
 
 def collect(since: float = 0.0, home: Optional[str] = None, tools: Sequence[str] = TOOLS,
             store_text: bool = True) -> Iterator[Record]:
-    """Yield ``hello``, the definitions, the records of each transcript followed by its ``file`` record, then ``bye``.
+    """Yield ``hello``, the definitions, the plan limits of Claude, the records of each transcript followed by its
+    ``file`` record, then ``bye``.
 
     Transcripts last changed before ``since`` (epoch seconds) are left out. ``home`` replaces the user's home folder.
     """
@@ -1493,6 +1579,10 @@ def collect(since: float = 0.0, home: Optional[str] = None, tools: Sequence[str]
             for record in _definitions(tool, roots[tool], warnings):
                 yield record
                 total += 1
+    if "claude" in tools:
+        for record in _claude_limits(_claude_state_file(home, roots["claude"]), warnings):
+            yield record
+            total += 1
     for tool, find in (("claude", _claude_jobs), ("codex", _codex_jobs), ("antigravity", _antigravity_jobs)):
         if tool not in tools:
             continue
