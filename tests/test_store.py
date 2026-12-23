@@ -2,6 +2,7 @@ import _path  # noqa: F401
 
 import itertools
 import os
+import pathlib
 import sqlite3
 import stat
 import tempfile
@@ -142,6 +143,31 @@ class ContractTest(StoreCase):
         self.assertEqual(dump(self.conn, ("threads", "calls")), before)
         self.assertEqual(store.forget_text(self.conn), 0)
         self.assertFalse(self.conn.in_transaction)
+
+    def test_forget_text_leaves_nothing_in_the_files(self):
+        words = "zebra umbrella "
+        with tempfile.TemporaryDirectory() as folder:
+            conn = store.connect(os.path.join(folder, "ledger.db"))
+            self.addCleanup(conn.close)
+
+            def in_files():
+                return any(words.encode() in path.read_bytes() for path in pathlib.Path(folder).iterdir())
+
+            prompts = [record("prompt", "p%d" % n, thread="t1", ts=5.0, text=words * 10) for n in range(200)]
+            self.assertTrue(store.ingest(conn, "laptop", [HELLO, *prompts, BYE]).complete)
+            self.assertTrue(in_files())
+            conn.execute("UPDATE prompts SET text = NULL")  # what version 0.1.0 did
+            conn.commit()
+            reader = sqlite3.connect(os.path.join(folder, "ledger.db"))
+            reader.execute("BEGIN")
+            reader.execute("SELECT COUNT(*) FROM prompts").fetchone()
+            conn.execute("PRAGMA busy_timeout = 50")
+            store.forget_text(conn)
+            self.assertTrue(in_files(), "the reader still needs the old pages")
+            reader.close()
+            store.forget_text(conn)
+            self.assertFalse(in_files())
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM prompts").fetchone()[0], 200)
 
     def test_values_are_never_run_as_sql(self):
         hostile = "x'); DROP TABLE calls; --"
@@ -530,17 +556,49 @@ class FileStoreTest(unittest.TestCase):
             reader.close()
             writer.close()
 
-    def test_a_store_of_another_schema_is_refused(self):
+    def old_store(self, folder, version):
+        target = os.path.join(folder, "ledger.db")
+        conn = store.connect(target)
+        self.assertTrue(store.ingest(conn, "laptop", [HELLO, call("m1", out=5), BYE]).complete)
+        conn.execute("DROP TABLE limits")
+        conn.execute("UPDATE meta SET value = ? WHERE key = 'schema'", (version,))
+        conn.commit()
+        conn.close()
+        return target
+
+    def test_an_old_store_is_upgraded_and_keeps_its_rows(self):
+        def tables(conn):
+            return {name: [tuple(row) for row in conn.execute("PRAGMA table_info(%s)" % name)]
+                    for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()}
+
         with tempfile.TemporaryDirectory() as folder:
-            target = os.path.join(folder, "ledger.db")
-            conn = store.connect(target)
-            conn.execute("UPDATE meta SET value = '0' WHERE key = 'schema'")
-            conn.commit()
-            conn.close()
-            with self.assertRaisesRegex(sqlite3.DatabaseError,
-                                        "has schema 0 and this version of agentledger needs schema 1"):
+            conn = store.connect(self.old_store(folder, "1"))
+            self.addCleanup(conn.close)
+            self.assertEqual(tables(conn), tables(store.connect(":memory:")), "an upgraded store is as a new one")
+            self.assertEqual(conn.execute("SELECT id, out_tok FROM calls").fetchall()[0][:], ("m1", 5))
+            self.assertEqual(conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()[0],
+                             str(store.SCHEMA_VERSION))
+
+    def test_an_upgrade_that_fails_changes_nothing(self):
+        steps = {1: store._UPGRADES[1] + ("ALTER TABLE nothing ADD COLUMN x",)}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(store, "_UPGRADES", steps):
+            target = self.old_store(folder, "1")
+            with self.assertRaises(sqlite3.OperationalError):
                 store.connect(target)
-            self.assertEqual(os.listdir(folder).count("ledger.db"), 1, "the file is left as it is")
+            conn = sqlite3.connect(target)
+            self.addCleanup(conn.close)
+            self.assertEqual(conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()[0], "1")
+            self.assertIsNone(conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'limits'").fetchone())
+
+    def test_a_store_of_a_newer_or_unknown_schema_is_refused_and_left_as_it_is(self):
+        for version, words in (("999", "from a newer version"), ("0", "unknown schema"), ("x", "unknown schema")):
+            with self.subTest(version), tempfile.TemporaryDirectory() as folder:
+                target = self.old_store(folder, version)
+                with self.assertRaisesRegex(sqlite3.DatabaseError, words):
+                    store.connect(target)
+                conn = sqlite3.connect(target)
+                self.assertEqual(conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()[0], version)
+                conn.close()
 
 
 if __name__ == "__main__":

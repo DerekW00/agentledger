@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tupl
 
 from . import config
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = 2
 RECORD_SCHEMA = 1
 _SCHEMA_FILE = Path(__file__).with_name("schema.sql")
 _BATCH = 5000
@@ -51,17 +51,44 @@ def connect(db_file: Optional[Union[str, Path]] = None) -> sqlite3.Connection:
     found = _schema_version(conn)
     if found is None:
         conn.executescript(_SCHEMA_FILE.read_text(encoding="utf-8"))
-        conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)", (SCHEMA_VERSION,))
+        conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
         conn.commit()
-    elif found != SCHEMA_VERSION:
-        conn.close()
-        raise sqlite3.DatabaseError(
-            "the store %s has schema %s and this version of agentledger needs schema %s. Move the file away and "
-            "run `agentledger sync`: the store is built again from the transcripts" % (target, found, SCHEMA_VERSION))
-    elif conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'limits'").fetchone() is None:
-        # A store of an older version. A table that is new and empty needs no other schema number.
-        conn.executescript(_SCHEMA_FILE.read_text(encoding="utf-8"))
+    elif found != str(SCHEMA_VERSION):
+        try:
+            _upgrade(conn, target)
+        except BaseException:
+            conn.close()
+            raise
     return conn
+
+
+# Version of a store -> the statements that make the next version of it. A step stays as it is once it is released,
+# also when schema.sql changes later. Each step keeps every row: transcripts that a tool has deleted since then
+# are only in the store.
+_UPGRADES: Dict[int, Tuple[str, ...]] = {
+    1: ("""CREATE TABLE IF NOT EXISTS limits (
+          tool TEXT NOT NULL, id TEXT NOT NULL, name TEXT, scope TEXT, plan TEXT, window_min INTEGER, used REAL,
+          resets_at REAL, ts REAL, machine TEXT NOT NULL, mirror TEXT, src_ts REAL, PRIMARY KEY (tool, id)
+        ) WITHOUT ROWID""",),
+}
+
+
+def _upgrade(conn: sqlite3.Connection, target: str) -> None:
+    """Bring an older store to ``SCHEMA_VERSION`` in one transaction: all steps, or none."""
+    with transaction(conn):
+        found = _schema_version(conn) or ""  # read again: another process can have done it while this one waited
+        version = int(found) if found.isdigit() else 0
+        if version > SCHEMA_VERSION:
+            raise sqlite3.DatabaseError(
+                "the store %s is from a newer version of agentledger (schema %s, this version has %d). Install the "
+                "newer version again. The file was not changed" % (target, found, SCHEMA_VERSION))
+        if version != SCHEMA_VERSION and version not in _UPGRADES:
+            raise sqlite3.DatabaseError("the store %s has the unknown schema %r. The file was not changed" % (
+                target, found))
+        for step in range(version, SCHEMA_VERSION):
+            for statement in _UPGRADES[step]:
+                conn.execute(statement)
+        conn.execute("UPDATE meta SET value = ? WHERE key = 'schema'", (str(SCHEMA_VERSION),))
 
 
 def _schema_version(conn: sqlite3.Connection) -> Optional[str]:
@@ -84,13 +111,33 @@ def is_demo(conn: sqlite3.Connection) -> bool:
 
 
 def forget_text(conn: sqlite3.Connection) -> int:
-    """Remove every stored prompt preview. Return how many there were.
+    """Erase every stored prompt preview, also from the unused parts of the file. Return how many there were.
 
     A sync does this when ``store_text`` is off: the collector then sends no preview, and a record without one
     does not remove the preview that an earlier sync stored.
     """
     with transaction(conn):
-        return conn.execute("UPDATE prompts SET text = NULL WHERE text IS NOT NULL").rowcount
+        removed = conn.execute("UPDATE prompts SET text = NULL WHERE text IS NOT NULL").rowcount
+        if removed:
+            conn.execute("DELETE FROM meta WHERE key = 'text_erased'")
+    if conn.execute("SELECT 1 FROM meta WHERE key = 'text_erased'").fetchone() is None:
+        _erase_unused(conn)
+    return removed
+
+
+def _erase_unused(conn: sqlite3.Connection) -> None:
+    """Write the file again without what was removed from it: SQLite leaves removed text in the file.
+
+    Another program that reads the store can stop this. The next sync then tries again.
+    """
+    try:
+        conn.execute("VACUUM")
+        busy = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+    except sqlite3.OperationalError:
+        return
+    if not busy:
+        with transaction(conn):
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('text_erased', '1')")
 
 
 @contextmanager

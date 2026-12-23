@@ -353,21 +353,6 @@ class NotifyTest(PlanCase):
             run.assert_not_called()
 
 
-class OldStoreTest(unittest.TestCase):
-    def test_a_store_without_the_table_gets_it_and_keeps_its_rows(self):
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "ledger.db"
-            conn = store.connect(file)
-            rows.call(conn, ts=NOW)
-            conn.execute("DROP TABLE limits")
-            conn.commit()
-            conn.close()
-            conn = store.connect(file)
-            self.addCleanup(conn.close)
-            self.assertEqual(conn.execute("SELECT count(*) FROM limits").fetchone()[0], 0)
-            self.assertEqual(conn.execute("SELECT count(*) FROM calls").fetchone()[0], 1)
-
-
 @unittest.skipUnless(os.name == "posix", "needs a POSIX shell")
 class RefreshTest(PlanCase):
     def setUp(self):

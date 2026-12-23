@@ -133,7 +133,8 @@ class ReportCommandTest(CliCase):
             note = ["Costs are API list prices of the tokens, not a bill."]
             if command != "agents":  # the call without a price is not part of an agent run
                 note = [note[0] + " Not in the sums: 1 call without a known price (mystery-1).",
-                        "Set a price: agentledger prices set <prefix> --input N --output N"]
+                        "Set a price, in USD per million tokens:",
+                        "agentledger prices set MODEL --input N --output N --cache-read N --cache-write N"]
             self.assertEqual(out.splitlines()[-len(note):], note, command)
             self.assertIn("unpriced", json.loads(self.ok(command, "--no-sync", "--json")))
 
@@ -516,7 +517,8 @@ class PricesCommandTest(CliCase):
 
     def test_doctor_says_how_to_set_a_price(self):
         rows.call(self.conn, ts=self.now - 60, model="mystery-1", cost=None)
-        self.assertIn("agentledger prices set <prefix> --input N --output N", self.ok("doctor", "--no-sync"))
+        self.assertIn("agentledger prices set MODEL --input N --output N --cache-read N",
+                      self.ok("doctor", "--no-sync"))
 
 
 class SignalTest(CliCase):

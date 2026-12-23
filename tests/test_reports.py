@@ -6,7 +6,7 @@ import unittest
 
 import _rows as rows
 from _rows import DAY, MIDNIGHT, NOW
-from agentledger import derive, reports
+from agentledger import derive, reports, store
 
 START, END = NOW - DAY, NOW
 
@@ -1114,7 +1114,30 @@ class HealthTest(ReportCase):
         self.assertEqual(result["mirrors"], [{"name": "mirror:ssh-abc", "calls": 1, "cost": 3.0}])
         self.assertEqual(result["unpriced"], [{"model": "mystery-1", "calls": 1, "tokens": 11}])
         self.assertEqual(result["no_prompt"], {"calls": 1, "cost": 1.0, "share": 0.25})
-        self.assertEqual((result["stubs"], result["store"]["rows"]["calls"], result["store"]["schema"]), (1, 3, "1"))
+        self.assertEqual((result["stubs"], result["store"]["rows"]["calls"], result["store"]["schema"]),
+                         (1, 3, str(store.SCHEMA_VERSION)))
+
+    def changes(self):
+        return [(row["machine"], row["tool"], row["files"], row["calls"], row["empty"])
+                for row in self.health()["format_changes"]]
+
+    def test_changed_transcripts_without_calls_are_a_format_change(self):
+        for number in range(5):
+            rows.file(self.conn, "/codex/%d" % number, tool="codex", lines=50, mtime=NOW - 3600)
+            rows.file(self.conn, "/old/%d" % number, tool="antigravity", lines=50, mtime=NOW - 5 * DAY)
+            rows.file(self.conn, "/short/%d" % number, machine="buildbox", lines=3, mtime=NOW - 3600)
+            rows.file(self.conn, "/claude/%d" % number, lines=50, mtime=NOW - 3600)
+        rows.call(self.conn, tool="codex", ts=NOW - 9 * DAY)
+        rows.call(self.conn, machine="mirror:ssh-abc", mirror="laptop:ssh-abc")  # a copy that laptop has
+        self.assertEqual(self.changes(), [("laptop", "codex", 5, 0, 0)])
+        rows.call(self.conn, tool="codex")
+        self.assertEqual(self.changes(), [])
+
+    def test_calls_without_token_counts_are_a_format_change(self):
+        for number in range(20):
+            rows.call(self.conn, out_tok=0 if number < 10 else 5)
+            rows.call(self.conn, tool="codex", in_tok=0 if number < 9 else 5)
+        self.assertEqual(self.changes(), [("laptop", "claude", 0, 20, 10)])
 
     def test_definitions_counts_current_rows_and_shows_a_machine_without_any(self):
         rows.file(self.conn, "/a")

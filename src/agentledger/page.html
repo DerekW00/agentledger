@@ -950,6 +950,11 @@ function renderSpend(data) {
         stats.turns > left && left > 0 && "median of " + plural(stats.turns - left, "turn"),
         left > 0 && plural(left, "turn") + (left === 1 ? " has" : " have") + " calls without a price"]
         .filter(Boolean).join("; "))),
+    data.health.format_changes.length > 0 && div("warning",
+      el("strong", {}, "Costs can be too low"),
+      span("", "a tool may write its transcripts in a new format: " + data.health.format_changes.map((row) =>
+        row.machine + ", " + row.tool + ": " + formatChange(row)).join("; ")),
+      el("a", {href: "#health"}, "Data health")),
     unpriced.length > 0 && hasPrice(totals) && div("warning",
       el("strong", {}, plural(totals.unpriced_calls, "call") + " without a price"),
       span("", "not in any sum: " + unpriced.map((row) => (row.model || "unknown model") + " (" + count(row.calls)
@@ -1604,9 +1609,14 @@ function renderFeatures(data) {
 
 /* ----- health ----- */
 
+const formatChange = (row) => (row.calls
+  ? count(row.empty) + " of " + plural(row.calls, "new call") + (row.empty === 1 ? " has" : " have")
+    + " no token counts"
+  : plural(row.files, "changed transcript") + " and no new call");
+
 function priceCommand(model) {
   const safe = /^[A-Za-z0-9][\w.:/-]*$/.test(model || "") ? model : "PREFIX";
-  return el("code", {}, "agentledger prices set " + safe + " --input N --output N");
+  return el("code", {}, "agentledger prices set " + safe + " --input N --output N --cache-read N --cache-write N");
 }
 
 function renderHealth(data) {
@@ -1633,6 +1643,10 @@ function renderHealth(data) {
       none: "No machine has synced yet: run agentledger sync"}),
       unfinished && note("The last sync did not finish, so some costs and turns are missing. The next sync puts "
         + "that right.")),
+    data.health.format_changes.length > 0 && card("Transcripts in a new format?",
+      facts(...data.health.format_changes.map((row) => [row.machine + ", " + row.tool, formatChange(row)])),
+      note("In the last days these transcripts changed but gave no usable calls, so costs can be too low. "
+        + "Look for a newer version of agentledger.")),
     unread.length > 0 && card("Notes of the last sync", facts(...unread),
       note("The figures do not have what an unread file or folder holds. A sync that reads every file tries again. "
         + "One runs each day, or run ", el("code", {}, "agentledger sync --full"), ".")),
@@ -1640,7 +1654,8 @@ function renderHealth(data) {
       cutColumn("Model", (row) => row.model || "unknown", {width: "24%"}), num("Calls", (row) => row.calls),
       num("Tokens", (row) => row.tokens, tokens), text("Set a price (USD per million tokens)", (row) => row.model,
         {cell: (row) => priceCommand(row.model)}),
-    ], unpriced, {by: "Calls"})),
+    ], unpriced, {by: "Calls"}),
+      note("Without the two cache rates, cached tokens cost the full input rate, and the cost is far too high.")),
     el("div", {class: "grid", style: {"--min": "440px"}},
       card("Files", table("files", [text("Machine", (row) => row.machine), text("Tool", (row) => row.tool),
         num("Files", (row) => row.files),

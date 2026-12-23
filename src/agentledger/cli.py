@@ -28,7 +28,8 @@ Row = Mapping[str, Any]
 
 DEFAULT_DAYS = 7
 COST_NOTE = "Costs are API list prices of the tokens, not a bill."
-PRICE_HINT = "Set a price: agentledger prices set <prefix> --input N --output N"
+PRICE_HINT = ("Set a price, in USD per million tokens:",
+              "agentledger prices set MODEL --input N --output N --cache-read N --cache-write N")
 TOOLS = ("claude", "codex", "antigravity")
 LIMITED = ("turns", "sessions", "tasks", "agents")
 MIN_TEXT_WIDTH = 6
@@ -184,7 +185,7 @@ class Printer:
             calls = sum(row["calls"] for row in unpriced)
             note += " Not in the sums: %s %s without a known price (%s)." % (
                 number(calls), "call" if calls == 1 else "calls", ", ".join(text(row["model"]) for row in unpriced))
-        self.block([note, PRICE_HINT] if unpriced else [note])
+        self.block([note, *PRICE_HINT] if unpriced else [note])
 
 
 def _warn(line: str) -> None:
@@ -544,8 +545,19 @@ def _print_efficiency(out: Printer, data: Row) -> None:
         Col("output", "out_tok", tokens)], data["top_calls"])
 
 
+def _print_format_changes(out: Printer, found: Sequence[Row]) -> None:
+    lines = ["  %s, %s: %s" % (
+        text(row["machine"]), text(row["tool"]),
+        "%d of %d new calls have no token counts" % (row["empty"], row["calls"]) if row["calls"]
+        else "%d changed transcripts and no new call" % row["files"]) for row in found]
+    if lines:
+        out.block(["Costs can be too low. A tool may write its transcripts in a new format:"] + lines
+                  + ["Look for a newer version of agentledger."])
+
+
 def _print_health(out: Printer, data: Row) -> None:
     _print_machines(out, data["machines"])
+    _print_format_changes(out, data["format_changes"])
     unread = ["  %s: %s" % (text(row["name"]), text(note)) for row in data["machines"] for note in row["notes"]]
     if unread:
         out.block(["Notes of the last sync. A read of every file tries again: agentledger sync --full"] + unread)
@@ -718,6 +730,7 @@ def _cmd_overview(args: argparse.Namespace) -> int:
         _print_json(data)
     else:
         out = Printer()
+        _print_format_changes(out, reports.format_changes(conn))
         limits = plan.plan(conn, tool=args.tool)
         _print_advice(out, limits)
         _print_limits(out, limits)

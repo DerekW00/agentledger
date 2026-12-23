@@ -131,7 +131,7 @@ of the old target stay in the store under the same name.
 | `agentledger efficiency` | Cost by token class, cache rebuilds by cause, context sizes |
 | `agentledger doctor` | Data health: machines, skipped files, models with no price, cost cross-check |
 | `agentledger prices` | The price table in use |
-| `agentledger prices set PREFIX --input N --output N` | Add or change a price (USD per million tokens); `prices unset PREFIX` removes it |
+| `agentledger prices set PREFIX --input N --output N --cache-read N --cache-write N` | Add or change a price (USD per million tokens); `prices unset PREFIX` removes it |
 | `agentledger export calls` | CSV or JSON |
 | `agentledger sync` | Read new transcript data now |
 | `agentledger machines list` | Configured machines |
@@ -246,14 +246,14 @@ host name. Set it: a machine with a new name is a new machine in the reports. `f
 daily read of every file off. `claude_plan_minutes` and `antigravity_plan_minutes` are how often these
 tools are asked for a new plan reading; `0` is never (see [Plan limits](#plan-limits)).
 
-`store_text = no` takes effect at the next sync: the collector then sends no prompt text, and the sync removes
-the previews that are already in the store.
+`store_text = no` takes effect at the next sync: the collector then sends no prompt text, and the sync erases
+the previews that are already in the store, also from the unused parts of the file. Backups of the file keep them.
 
 A `[price:...]` section changes or adds one row of the price table. Prices are in USD per million tokens. The
 longest prefix that matches a model id wins. A new prefix needs `input` and `output`. A cache rate that you leave
 out is the input rate: no discount is taken for granted. A model id with `-tiered` in it is sold on another price
 list, so it never takes the price of the model without that part: it shows as a model with no price until you
-set one (`agentledger prices set gemini-4-hydrogen-tiered --input N --output N`).
+set one (`agentledger prices set gemini-4-hydrogen-tiered --input N --output N --cache-read N --cache-write N`).
 
 ## Privacy
 
@@ -300,7 +300,7 @@ record contract, the parsing rules and the accounting rules.
 ## Limits
 
 - Transcript formats are not public contracts. They change between releases of the tools. `agentledger doctor`
-  reports lines and files it could not use.
+  reports lines and files it could not use, and the overview warns when changed transcripts give no usable calls.
 - Claude Code does not write every model call to the transcript: calls that compact a conversation and small
   helper calls are missing. Claude Code keeps its own cost figure per session; `agentledger doctor` shows how the
   stored cost compares with it. On the author's data the stored cost was 1.4 percent lower at the median, and
@@ -320,7 +320,7 @@ record contract, the parsing rules and the accounting rules.
 - A machine is known by its name. After a change of `local_name`, or of the name of a remote, the stored rows
   keep the old name and new rows get the new one. No call is counted twice.
 - A new version of agentledger reads every file again. It can correct a stored token count upward, not downward.
-  A release that needs more says so: move the store file away and sync.
+  The store itself is upgraded in place and keeps its history. An older version cannot open it after that.
 - Credit balances and spend caps are not read.
 
 ## Development

@@ -36,6 +36,11 @@ CONTEXT_BUCKETS = (("under 32k", 32_000), ("32k to 100k", 100_000), ("100k to 20
                    ("200k to 400k", 400_000), ("over 400k", None))
 REBUILD_CAUSES = ("compaction", "model_change", "idle_over_1h", "idle_over_5m", "other")
 REBUILD_MIN_TOKENS = 20_000
+DAY_S = 86400.0
+DRIFT_WINDOW_S = 2 * DAY_S
+DRIFT_MIN_LINES = 20
+DRIFT_MIN_FILES = 5
+DRIFT_MIN_CALLS = 20
 CORRECTION_WINDOW_S = 30 * 60
 CORRECTION_PHRASES = (
     "no", "nope", "wrong", "that's wrong", "that is wrong", "not what", "that's not", "undo", "revert", "stop",
@@ -1620,6 +1625,32 @@ def _file_rows(conn: sqlite3.Connection) -> List[Row]:
     return list(groups.values())
 
 
+def format_changes(conn: sqlite3.Connection, now: Optional[float] = None) -> List[Row]:
+    """Signs that a tool writes its transcripts in a new way that the collector cannot read (DESIGN 8.1).
+
+    One row per ``machine`` and ``tool``: ``files`` (transcripts that changed in the last two days and are long enough
+    to hold a call), ``calls`` (since a day before that) and ``empty`` (those without input or without output tokens).
+    """
+    now = time.time() if now is None else now
+    since = now - DRIFT_WINDOW_S
+    files = {(row["machine"], row["tool"]): row["files"] for row in conn.execute(
+        "SELECT machine, tool, COUNT(*) AS files FROM files WHERE mtime >= ? AND lines >= ? AND skipped IS NULL "
+        "GROUP BY machine, tool", (since, DRIFT_MIN_LINES))}
+    # A call from a mirror folder counts for the machine that has the folder: its files do too.
+    calls = {(row["machine"], row["tool"]): row for row in conn.execute("""
+        SELECT CASE WHEN mirror IS NULL THEN machine ELSE substr(mirror, 1, instr(mirror, ':') - 1) END AS machine,
+               tool, COUNT(*) AS calls, SUM(out_tok = 0 OR """ + _CTX.format(a="calls") + """ = 0) AS empty
+        FROM calls WHERE ts >= ? GROUP BY 1, 2""", (since - DAY_S,))}
+    found = []
+    for key in sorted(set(files) | set(calls)):
+        row = calls.get(key)
+        count, empty = (row["calls"], row["empty"]) if row else (0, 0)
+        if (not count and files[key] >= DRIFT_MIN_FILES) or (count >= DRIFT_MIN_CALLS and empty * 2 >= count):
+            found.append({"machine": key[0], "tool": key[1], "files": files.get(key, 0), "calls": count,
+                          "empty": empty})
+    return found
+
+
 def _definition_counts(conn: sqlite3.Connection) -> List[Row]:
     return [dict(row) for row in conn.execute("""
         SELECT u.machine, u.tool, (SELECT COUNT(*) FROM definitions d WHERE d.machine = u.machine AND d.tool = u.tool
@@ -1678,7 +1709,8 @@ def _health(conn: sqlite3.Connection, now: float, scan: Sequence[sqlite3.Row]) -
     unpriced = _sum_by((row for row in scan if row["unpriced_calls"]), "model", ("unpriced_calls", "unpriced_tokens"))
     mirrors = _sum_by((row for row in scan if row["machine"].startswith("mirror:")), "machine", ("calls", "cost"))
     return {
-        "machines": _machine_rows(conn, now), "files": _file_rows(conn), "definitions": _definition_counts(conn),
+        "machines": _machine_rows(conn, now), "format_changes": format_changes(conn, now),
+        "files": _file_rows(conn), "definitions": _definition_counts(conn),
         "unpriced": [{"model": row["key"], "calls": row["unpriced_calls"], "tokens": row["unpriced_tokens"]}
                      for row in sorted(unpriced, key=lambda row: -row["unpriced_calls"])],
         "mirrors": [{"name": row["key"], "calls": row["calls"], "cost": row["cost"]} for row in _by_cost(mirrors)],
@@ -1696,7 +1728,8 @@ def health(conn: sqlite3.Connection, now: Optional[float] = None) -> Row:
     """State of the data in the whole store.
 
     Keys: ``machines`` (``name``, ``kind``, ``target``, ``last_ok_at``, ``last_try_at``, ``last_status``, ``age_s``,
-    ``collector``, ``py``, ``last_full_at``, ``notes``: what the last complete sync could not read); ``files`` per
+    ``collector``, ``py``, ``last_full_at``, ``notes``: what the last complete sync could not read); ``format_changes``
+    (the rows of that function); ``files`` per
     (``machine``, ``tool``): ``files``, ``lines``, ``bad_lines``, ``skipped`` (reason -> count of files that are
     still unread; empty for a machine that is no longer in the config); ``no_time`` (``calls``, ``cost`` of
     the calls without a time, which no range report holds);

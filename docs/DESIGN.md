@@ -239,6 +239,8 @@ A row is *in force* from `since` until `until`; `until` is `NULL` while it is. B
 
 Derived columns, filled after each sync: `calls.cost`, `calls.root_prompt`, `events.root_prompt`, `prompts.root_prompt`, `threads.root_thread`, `threads.root_prompt`, and for Codex threads `threads.spawn`.
 
+**Upgrades.** `meta` holds the schema number of the store. `connect` runs the steps from that number to the current one (`_UPGRADES` in `store.py`) in one transaction: all of them, or none. A step is never changed after its release and never drops rows, because the store can be the only place that still has a call: the tools delete old transcripts. A change of `schema.sql` therefore needs a new number and a step, and a test compares an upgraded store with a new one.
+
 ### 5.2 One record, many sources
 
 Measured on real data: the same message id sits in more than one file for about one id in five (sessions that start from a copy of an earlier one), and every remote session is copied to the hub's mirror folders.
@@ -308,7 +310,7 @@ Costs are stored per call and recomputed for all rows when the price table chang
 - A sync notes in `meta` that it has started to store, and removes the note after the costs and turns are derived. A sync that failed or was stopped in between leaves the note; the next report command then syncs whatever the age of the data, and `--no-sync` and `doctor` say so.
 - A machine whose stored collector version differs from the current one gets a full read on its next sync.
 - A machine whose kind or `ssh` target changed in the config is another computer under the same name: its stored position, collector version and full-read time are dropped, so its next sync reads every file, and report commands sync it at once.
-- With `store_text = no` the collector sends no prompt text, and every sync removes the previews that earlier syncs stored.
+- With `store_text = no` the collector sends no prompt text, and every sync removes the previews that earlier syncs stored. SQLite leaves removed text in the unused parts of the file, so the sync then writes the file again (`VACUUM`, and the write-ahead log is emptied). When a reader stops that, the next sync tries again.
 - Full read: the change time of a file does not show every way in which a transcript can arrive (a folder that is moved in keeps the times of its files; a folder that could not be read becomes readable; a clock is set back). So each machine gets a read of every file when its last such read is older than `full_read_days` (default 1; 0 turns this off). A machine whose first read had a `--days` limit keeps that limit until `sync --full` runs once.
 - Clock: when the clock value of a machine is lower than at its last complete sync, the stored position is dropped, so that the next sync reads every file. A clock value that is not a number from 0 to 10^11 is not stored, with the same result.
 - Notes: a complete sync returns, and stores in `machines.notes`, what it could not read: the count of files per reason, the warnings of the collector and of the store, and a clock that went back. A file that was not read counts until a read of every file no longer finds it. The command line prints the notes under the machine, `doctor` and the dashboard show them.
@@ -349,6 +351,7 @@ agentledger export           csv or json
 - **Role**: `main` for calls in main threads, `sub` for all agent threads.
 - **Cache hit rate**: `cr / ctx`, summed.
 - **Uncached tokens** of a call: `in + cw + cw1h`.
+- **Format change**: a tool can change how it writes its transcripts, and the collector then finds nothing without an error. The page, the overview and `doctor` warn about a machine and tool when, in the last two days, at least 5 transcripts of 20 lines or more changed and there is no call (from three days back), or when at least 20 calls came in and half of them have no input or no output tokens.
 - **Rebuild**: a call that is not the first of its thread, with at least 20,000 uncached tokens that are at least half of `ctx`. Cause, first match: `compaction` (a compaction event since the previous call), `model_change`, `idle_over_1h`, `idle_over_5m`, `other`. The *lost* tokens are at most the context of the call before minus what this call read from the cache; the rest is new text. With fewer than 20,000 lost tokens a call is no rebuild. Extra cost of a rebuild = what its lost tokens cost above the cache read rate. The page leaves the rebuilds after a compaction out of its sum: the shorter context makes later calls cheaper, and the store cannot tell how much.
 - **Turn outcome flags** (proxies, not quality): `interrupted`, tool errors, API errors, denials, compactions, PR linked, duration, and `maybe_corrected` (the next human prompt in the thread starts with one of a short English list of correction words, and comes at most 30 minutes after the last call of the turn in its own thread before that prompt: calls of agents and calls after the next prompt are not what the user had seen; a prompt that comes before any answer corrects nothing; off when prompt text is not stored). The duration of a turn is the one that the tool recorded for its end or its abort, else the time from the prompt to the last call in its own thread.
 - **Lead model of a turn**: the model and effort of the main-thread calls with the most output tokens in that turn.
@@ -486,7 +489,7 @@ config.py      paths(), load(), add_machine(), remove_machine(), check_machine()
                remove_price(prefix, config_file=None) -> bool
 
 store.py       connect(db_file=None) -> sqlite3.Connection
-                   A complete store is opened without a write; one of 0.1.0 gets the table `limits` first. A store of another schema version is refused.
+                   A complete store is opened without a write. An older one is upgraded in place, in one transaction (5.1). One of a newer version is refused and not changed.
                is_demo(conn) -> bool        True for a store with invented data, which is never synced
                ingest(conn, machine, records) -> IngestResult
                    Applies section 5.2 in one transaction. `records` is an iterable of dicts as collect()
