@@ -13,8 +13,8 @@ It answers these questions, most important first:
    commands, effort modes)?
 
 Everything stays on your machines. There is no telemetry and no call to any provider API. The only network use
-is your own `ssh` to the machines you add. One setting, off by default, also lets Claude Code itself ask for your
-plan use (see [Plan limits](#plan-limits)).
+is your own `ssh` to the machines you add. Two settings, off by default, also let Claude Code and Antigravity ask
+for your plan use (see [Plan limits](#plan-limits)).
 
 ![The dashboard with invented demo data](docs/dashboard.png)
 
@@ -195,7 +195,9 @@ highest percent that was read.
   fresh, set `claude_plan_minutes = 30`: a sync of this machine then runs Claude Code's own `/usage` command at most
   every 30 minutes. That is a request from Claude Code to Anthropic. It uses no model and no tokens. It is off by
   default. Past windows start when the readings start.
-- **Antigravity** keeps no limit on disk that the tool knows of.
+- **Antigravity** keeps no limit on disk. Set `antigravity_plan_minutes = 30`: a sync of this machine then runs
+  `agy usage` at most every 30 minutes, and stores its answer. That is a request from Antigravity to Google, with no
+  model call. It is off by default. The limits are per group of models, weekly and 5 hours.
 
 A limit belongs to an account, so the readings of all machines go together: use one account per tool. The percent is
 the provider's own figure. It also counts use that is in no transcript, such as chat in the Claude app, so it can
@@ -213,6 +215,7 @@ store_text = yes
 auto_sync_minutes = 10
 full_read_days = 1
 claude_plan_minutes = 0
+antigravity_plan_minutes = 0
 
 [machine:buildbox]
 ssh = alex@buildbox
@@ -226,8 +229,8 @@ cache_write = 1.25
 
 `local_name` is the name of this machine in the store. Without it the name is the computer name (macOS) or the
 host name. Set it: a machine with a new name is a new machine in the reports. `full_read_days = 0` turns the
-daily read of every file off. `claude_plan_minutes` is how often Claude Code is asked for a new plan reading; `0` is
-never (see [Plan limits](#plan-limits)).
+daily read of every file off. `claude_plan_minutes` and `antigravity_plan_minutes` are how often these
+tools are asked for a new plan reading; `0` is never (see [Plan limits](#plan-limits)).
 
 `store_text = no` takes effect at the next sync: the collector then sends no prompt text, and the sync removes
 the previews that are already in the store.

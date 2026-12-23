@@ -1119,17 +1119,18 @@ function limitCard(row) {
 }
 
 function renderPlan(data) {
-  const {limits, past, refresh} = data.plan;
-  const failed = refresh && refresh.error;
+  const {limits, past, refreshes} = data.plan;
+  const failed = refreshes.filter((row) => row.error).map((row) => row.tool + ": " + row.error).join("; ");
   if (!limits.length) {
-    return [card("No plan readings", note("Codex writes its plan limits into its transcripts. Claude Code gives them "
-      + "when it is asked: set ", el("code", {}, "claude_plan_minutes"), " in the config."),
-    failed && note("Last try: " + refresh.error + "."))];
+    return [card("No plan readings", note("Codex writes its plan limits into its transcripts. Claude Code and "
+      + "Antigravity give them when they are asked: set ", el("code", {}, "claude_plan_minutes"), " and ",
+    el("code", {}, "antigravity_plan_minutes"), " in the config."),
+    failed && note("Last try: " + failed + "."))];
   }
   return [
     note("How much of each subscription limit is used, from the newest reading. A limit belongs to an account, so the "
       + "range and the machine filter do not apply here. The line on a bar is the time that has passed."),
-    failed && div("warning", el("strong", {}, "No new Claude reading"), span("", refresh.error)),
+    failed && div("warning", el("strong", {}, "No new reading"), span("", failed)),
     el("div", {class: "grid", style: {"--min": "300px"}}, limits.map(limitCard)),
     past.length > 0 && card("Past windows", table("past-windows", [
       text("Limit", limitName, {fixed: true}), text("From", (row) => row.start, {fixed: true,

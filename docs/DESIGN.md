@@ -221,7 +221,7 @@ files(machine, path, tool, size, mtime, lines, bad_lines, skipped, seen_at, PRIM
 prices(pattern PK, input, output, cache_read, cache_write, cache_write_1h,
        long_over, long_in_mult, long_out_mult, fast_mult, source, as_of)
 mirror_alias(mirror PK, machine)
-meta(key PK, value)            # schema version, price table hash, unfinished_sync, claude_plan (last /usage run),
+meta(key PK, value)            # schema version, price table hash, unfinished_sync, claude_plan and antigravity_plan (last request),
                                # definitions_read:<machine>
 definitions(machine, tool, id, first_seen, last_seen, since, until, mtime, scope, name, model, effort, path,
             current, PRIMARY KEY(machine, tool, id, first_seen))
@@ -312,7 +312,7 @@ Costs are stored per call and recomputed for all rows when the price table chang
 - Full read: the change time of a file does not show every way in which a transcript can arrive (a folder that is moved in keeps the times of its files; a folder that could not be read becomes readable; a clock is set back). So each machine gets a read of every file when its last such read is older than `full_read_days` (default 1; 0 turns this off). A machine whose first read had a `--days` limit keeps that limit until `sync --full` runs once.
 - Clock: when the clock value of a machine is lower than at its last complete sync, the stored position is dropped, so that the next sync reads every file. A clock value that is not a number from 0 to 10^11 is not stored, with the same result.
 - Notes: a complete sync returns, and stores in `machines.notes`, what it could not read: the count of files per reason, the warnings of the collector and of the store, and a clock that went back. A file that was not read counts until a read of every file no longer finds it. The command line prints the notes under the machine, `doctor` and the dashboard show them.
-- With `claude_plan_minutes` above 0, a sync of the local machine first runs `claude -p /usage` (no tools, no settings, no saved session, 45 seconds at most) when the last such run is older than that. Claude Code then renews the reading that the collector takes. A failure is noted and shown with the limits; it never stops a sync.
+- With `claude_plan_minutes` above 0, a sync of the local machine first runs `claude -p /usage` (no tools, no settings, no saved session, 45 seconds at most) when the last such run is older than that. Claude Code then renews the reading that the collector takes. With `antigravity_plan_minutes` above 0 it runs `agy usage --output-format json` in the same way, and stores the readings of the answer itself, because Antigravity keeps none in a file. A failure is noted and shown with the limits; it never stops a sync.
 - A run without the `bye` line is rolled back and reported; `since` does not move.
 - A machine that cannot be reached is reported as skipped. Reports show the age of each machine's data.
 - Report commands sync only the machines whose last try is older than `auto_sync_minutes`, each judged by its own time. A try that failed counts, so a machine that is off does not make every command wait.
@@ -375,7 +375,7 @@ The page works in two modes. Written by `agentledger html`, it holds its data an
 
 ## 9. Privacy and security
 
-- Everything stays on the user's machines. No telemetry, no network call except the user's own `ssh` and, only when `claude_plan_minutes` is set, Claude Code's own `/usage` request.
+- Everything stays on the user's machines. No telemetry, no network call except the user's own `ssh` and, only when `claude_plan_minutes` or `antigravity_plan_minutes` is set, the usage request of that tool.
 - The store holds token counts, ids, paths, titles and (unless `store_text = no`) a 200-character preview of each human prompt. Previews, titles, labels, command names, error texts and definition values pass a mask for common secret shapes: private key blocks, API keys and tokens with a known prefix, JWTs, `Bearer` and `Basic` values, a password in a URL, a value after a label such as `password=`, `token:`, `passphrase=`, `private_key:`, `DB_PASS=` or `credentials=` (also inside escaped JSON), a value after a flag such as `--password` or `--auth-token`, the password in `-u USER:PASSWORD`, and the value of a `Cookie` or `Set-Cookie` header. A preview is made from the first 2,000 characters of a prompt; the mask runs before the cut to 200, and a last word that the 2,000-character window cuts in two is dropped, so half a secret cannot pass. The mask is a filter for common shapes, not a guarantee: a secret with no known shape stays. `store_text = no` stores no prompt text at all.
 - The server binds to 127.0.0.1, answers only requests whose `Host` is a loopback name, sends no CORS headers, and has no endpoint that changes data except `POST /api/sync`, which needs a custom request header that a cross-site form cannot send. It has no password: another user account on the same machine can read the page and can start a sync, so do not run it on a shared machine. An access token comes before a public release.
 - The page runs one script and no other: the content policy (response header, and a `<meta>` tag for a saved page) names that script by its SHA-256 hash, the page has no handler in an attribute, and it never turns text into HTML. A link to a pull request shows the short label `#N` only for a pull request address on github.com; any other address shows its host name.
@@ -458,7 +458,7 @@ collector.py   self-contained: standard library only, imports nothing from this 
 config.py      paths(), load(), add_machine(), remove_machine(), check_machine()      (see the file)
                default_name() -> str        the machine name when the config gives none
                Config fields: local_name, store_text, auto_sync_minutes, full_read_days,
-               claude_plan_minutes, machines, prices
+               claude_plan_minutes, antigravity_plan_minutes, machines, prices
                set_price(prefix, values, config_file=None) -> None      write or replace one [price:PREFIX] section
                check_price_value(key, value) -> None        raise ValueError unless the number can be that price key
                remove_price(prefix, config_file=None) -> bool

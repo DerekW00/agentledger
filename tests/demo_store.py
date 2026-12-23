@@ -265,7 +265,8 @@ def _limits(now: float) -> List[Dict[str, Any]]:
     week, found = 7 * DAY, []
     for tool, scope, plan, left, now_used, past in (
             ("codex", None, "pro", 2.5, 41.0, (88.0, 63.0, 72.0)),
-            ("claude", None, None, 3.0, 74.0, (91.0, 100.0)), ("claude", "Fable", None, 3.0, 22.0, (35.0, 48.0))):
+            ("claude", None, None, 3.0, 74.0, (91.0, 100.0)), ("claude", "Fable", None, 3.0, 22.0, (35.0, 48.0)),
+            ("antigravity", "Gemini", None, 4.5, 28.0, (52.0,))):
         for back, used in enumerate((now_used,) + past):
             ends = round((now + left * DAY - back * week) / 60.0) * 60.0
             last = min(now - 4 * MINUTE, ends - HOUR)

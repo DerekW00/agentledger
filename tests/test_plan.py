@@ -202,9 +202,10 @@ class RefreshTest(PlanCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         (self.root / "bin").mkdir()
-        fake = self.root / "bin" / "claude"
-        fake.write_text(FAKE_CLAUDE, encoding="utf-8")
-        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        for name in ("claude", "agy"):
+            fake = self.root / "bin" / name
+            fake.write_text(FAKE_CLAUDE, encoding="utf-8")
+            fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         self.log = self.root / "log"
         patcher = mock.patch.dict(os.environ, {
             "PATH": str(self.root / "bin") + os.pathsep + "/usr/bin:/bin", "AGENTLEDGER_HOME": str(self.root),
@@ -212,18 +213,21 @@ class RefreshTest(PlanCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def refresh(self, minutes=30, after=0.0, **env):
+    def error(self):
+        return plan.last_refreshes(self.conn)[0]["error"]
+
+    def refresh(self, minutes=30, after=0.0, antigravity=0, **env):
         with mock.patch.dict(os.environ, env), mock.patch.object(plan.time, "time", return_value=NOW + after):
-            plan.refresh(self.conn, config.Config(local_name="laptop", claude_plan_minutes=minutes))
+            plan.refresh(self.conn, config.Config(local_name="laptop", claude_plan_minutes=minutes,
+                                                   antigravity_plan_minutes=antigravity))
         return len(self.log.read_text().splitlines()) if self.log.exists() else 0
 
     def test_off_by_default(self):
-        self.assertEqual(config.Config(local_name="laptop").claude_plan_minutes, 0)
         self.assertEqual(self.refresh(minutes=0), 0)
 
     def test_asks_once_per_interval(self):
         self.assertEqual([self.refresh(after=60 * minute) for minute in (0, 10, 20, 30, 40)], [1, 1, 1, 2, 2])
-        self.assertIsNone(plan.last_refresh(self.conn)["error"])
+        self.assertIsNone(self.error())
         self.assertTrue(self.log.read_text().startswith(str(self.root) + "|-p /usage "))
 
     def test_failures_are_noted_and_do_not_raise(self):
@@ -233,16 +237,45 @@ class RefreshTest(PlanCase):
             with self.subTest(words=words):
                 self.conn.execute("DELETE FROM meta WHERE key = 'claude_plan'")
                 self.refresh(**env)
-                self.assertIn(words, plan.last_refresh(self.conn)["error"])
+                self.assertIn(words, self.error())
+
+    def agy(self, *groups, after=0.0, **answer):
+        content = dict({"num_turns": 0, "status": "SUCCESS", "command": {"data": {"groups": groups}}}, **answer)
+        self.refresh(minutes=0, antigravity=30, after=after, FAKE_CLAUDE_ANSWER=json.dumps(content))
+        return plan.plan(self.conn, NOW + after)
+
+    def test_antigravity_readings_come_from_the_answer(self):
+        def bucket(window, left, ends=None):
+            return {"window": window, "remaining_fraction": left, "reset_time": ends and fx_time(ends)}
+        for model, cost in (("gemini-4-neon", 1.0), ("claude-opus-5-5", 2.0), ("gpt-6.2-sol", 4.0)):
+            rows.call(self.conn, tool="antigravity", model=model, ts=NOW - 60, cost=cost)
+        data = self.agy({"name": "Gemini Models", "buckets": [bucket("weekly", 0.72, ENDS),
+                                                              bucket("5h", 0.98, NOW + 9000)]},
+                        {"name": "Claude and GPT models", "buckets": [bucket("weekly", 0.5, ENDS), bucket("5h", 1),
+                                                                      bucket("lunar", 0.1, ENDS)]})
+        self.assertEqual([(row["name"], round(row["used"], 4), row["cost"]) for row in data["limits"]],
+                         [("weekly, Claude and GPT", 0.5, 6.0), ("5 hours, Gemini", 0.02, 1.0),
+                          ("weekly, Gemini", 0.28, 1.0)])
+        self.assertTrue(self.log.read_text().endswith("|usage --output-format json\n"))
+        later = self.agy(after=WEEK)
+        self.assertEqual({row["name"] for row in later["past"]}, {"weekly, Claude and GPT", "weekly, Gemini"})
+
+    def test_an_antigravity_answer_of_another_shape_is_a_failure(self):
+        for answer, words in (({"command": {"data": {"groups": [{"name": "x"}]}}}, "no usable answer"),
+                              ({"command": None}, "no usable answer"), ({"status": "ERROR"}, "reported an error")):
+            with self.subTest(answer=answer):
+                self.conn.execute("DELETE FROM meta WHERE key = 'antigravity_plan'")
+                self.assertEqual(self.agy(**answer)["limits"], [])
+                self.assertIn(words, self.error())
 
     def test_a_model_call_stops_the_requests_for_a_day(self):
         self.refresh(FAKE_CLAUDE_ANSWER='{"num_turns": 1}')
-        self.assertEqual(plan.last_refresh(self.conn)["error"], plan.MODEL_CALL)
+        self.assertEqual(self.error(), plan.MODEL_CALL)
         self.assertEqual([self.refresh(after=hours * 3600) for hours in (1, 12, 24)], [1, 1, 2])
 
     def test_sync_asks_for_the_local_machine_only_and_not_for_another_home(self):
         cfg = config.Config(local_name="laptop", claude_plan_minutes=30)
-        with mock.patch.object(plan, "_ask", return_value=None) as ask:
+        with mock.patch.object(plan, "_ask", return_value=([], None)) as ask:
             sync.sync(self.conn, cfg, home=str(self.root))
             ask.assert_not_called()
             sync.sync(self.conn, cfg)

@@ -153,7 +153,7 @@ class ReportCommandTest(CliCase):
         self.assertRegex(out, r"codex +weekly +40% +50% +80%")
         self.assertRegex(out, r"claude +weekly +ended")
         self.assertRegex(out, r"Past windows\n.*\nclaude +weekly .* 70%")
-        self.assertIn("No new Claude reading: no answer", out)
+        self.assertIn("No new reading of claude: no answer", out)
         self.assertIn("Plan limits", self.ok("--no-sync"))
         self.assertNotIn("claude", self.ok("plan", "--no-sync", "--tool", "codex").split("No new")[0])
         self.assertEqual(json.loads(self.ok("plan", "--no-sync", "--json"))["limits"][1]["used"], 0.4)

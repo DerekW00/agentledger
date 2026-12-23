@@ -933,7 +933,7 @@ class _CodexParser:
             length, ends = _count(window.get("window_minutes")), _num(window.get("resets_at"))
             if ends is None and _num(window.get("resets_in_seconds")) is not None:
                 ends = ts + (_num(window.get("resets_in_seconds")) or 0.0)
-            reading = _limit("codex", scope, _short(given.get("plan_type"), 100), length,
+            reading = plan_limit("codex", scope, _short(given.get("plan_type"), 100), length,
                              _num(window.get("used_percent")), ends, ts)
             if reading is None:
                 continue
@@ -1373,7 +1373,7 @@ _LIMIT_FILE_BYTES = 32 << 20
 _WINDOWS = {300: "5 hours", 1440: "daily", 10080: "weekly", 43200: "monthly"}
 
 
-def _limit(tool: str, scope: Optional[str], plan: Optional[str], window_min: int, used: Optional[float],
+def plan_limit(tool: str, scope: Optional[str], plan: Optional[str], window_min: int, used: Optional[float],
            resets_at: Optional[float], ts: float) -> Optional[Record]:
     """One reading, or None when it does not say how much is used until when."""
     if used is None or resets_at is None or window_min <= 0:
@@ -1404,7 +1404,7 @@ def _claude_limits(path: str, warnings: List[str]) -> Iterator[Record]:
     for key, window_min in (("five_hour", 300), ("seven_day", 10080)):
         given = _dict(found.get(key))
         used = _num(given.get("utilization_precise"))
-        reading = _limit("claude", None, None, window_min, _num(given.get("utilization")) if used is None else used,
+        reading = plan_limit("claude", None, None, window_min, _num(given.get("utilization")) if used is None else used,
                          _ts(given.get("resets_at")), ts / 1000.0)
         if reading is not None:
             yield reading
@@ -1413,7 +1413,7 @@ def _claude_limits(path: str, warnings: List[str]) -> Iterator[Record]:
         if scope is None or given.get("group") != "weekly":
             continue
         used = _num(given.get("percent_precise"))
-        reading = _limit("claude", scope, None, 10080, _num(given.get("percent")) if used is None else used,
+        reading = plan_limit("claude", scope, None, 10080, _num(given.get("percent")) if used is None else used,
                          _ts(given.get("resets_at")), ts / 1000.0)
         if reading is not None:
             yield reading

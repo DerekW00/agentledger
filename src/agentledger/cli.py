@@ -232,14 +232,16 @@ def _print_plan(out: Printer, data: Row) -> None:
         Col("reset", lambda row: "early" if row["early"] else "on time", str, extra=True),
         Col("last reading", "read_at", clock, extra=True), Col("API value", "cost", money, extra=True),
     ], data["past"])
-    if data["refresh"] and data["refresh"]["error"]:
-        out.block(["No new Claude reading: " + text(data["refresh"]["error"])])
+    failed = [row for row in data["refreshes"] if row["error"]]
+    if failed:
+        out.block(["No new reading of %s: %s" % (row["tool"], text(row["error"])) for row in failed])
     if data["limits"]:
         out.block(["At reset: the use at the end of the window if the pace up to the reading stays the same.",
                    "API value: the list price of the calls in the store. Use in other apps of the same account",
                    "counts for the plan and is not in it."])
     else:
-        out.block(["No plan readings. Codex writes them itself; for Claude set claude_plan_minutes in the config."])
+        out.block(["No plan readings. Codex writes them itself; for the others set claude_plan_minutes and",
+                   "antigravity_plan_minutes in the config."])
 
 
 def _print_machines(out: Printer, machines: Sequence[Row]) -> None:

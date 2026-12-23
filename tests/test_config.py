@@ -35,9 +35,11 @@ class LoadTest(unittest.TestCase):
         cfg = self.load("[agentledger]\nlocal_name = desk\nauto_sync_minutes = soon\nfull_read_days = 1.5\n")
         self.assertEqual((cfg.auto_sync_minutes, cfg.full_read_days), (10, 1))
 
-    def test_claude_is_asked_for_plan_readings_only_when_the_config_says_so(self):
-        self.assertEqual(self.load("[agentledger]\n").claude_plan_minutes, 0)
-        self.assertEqual(self.load("[agentledger]\nclaude_plan_minutes = 30\n").claude_plan_minutes, 30)
+    def test_tools_are_asked_for_plan_readings_only_when_the_config_says_so(self):
+        for text, wanted in (("", (0, 0)), ("claude_plan_minutes = 30", (30, 0)),
+                             ("antigravity_plan_minutes = 9", (0, 9))):
+            cfg = self.load("[agentledger]\n" + text + "\n")
+            self.assertEqual((cfg.claude_plan_minutes, cfg.antigravity_plan_minutes), wanted)
 
     def test_full_read_days_below_zero_is_off(self):
         self.assertEqual(self.load("[agentledger]\nlocal_name = desk\nfull_read_days = -2\n").full_read_days, 0)
