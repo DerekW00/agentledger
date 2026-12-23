@@ -1,0 +1,1898 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy"
+  content="default-src 'none'; script-src __AGENTLEDGER_SCRIPT__; style-src 'unsafe-inline'; connect-src 'self';
+    img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>agentledger</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f9f9f9; --surface: #ffffff; --sunken: #f1f1f1; --wash: rgba(11, 11, 11, .045);
+  --ink: #191919; --muted: #606060; --line: #e4e4e4; --axis: #c2c2c2;
+  --link: #1b64be; --focus: #1b64be;
+  --bad: #c22f30; --bad-wash: #fdecec; --warn: #fbb315; --warn-wash: #fff5dc; --good: #006c10;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --other: #9a9a9a;
+  --e1: #84b9f3; --e2: #519ced; --e3: #257de0; --e4: #1b64be; --e5: #0f4a96; --e6: #092c5e;
+  --v-default: #6f7782; --v-changed: #6a4ce2;
+  --v-none: repeating-linear-gradient(135deg, #858585 0 2px, #dedede 2px 5px);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0b0b0b; --surface: #191919; --sunken: #242424; --wash: rgba(255, 255, 255, .06);
+    --ink: #efefef; --muted: #a6a6a6; --line: #303030; --axis: #474747;
+    --link: #7db5f3; --focus: #7db5f3;
+    --bad: #c93a3b; --bad-wash: #3a1d1d; --warn: #fbb315; --warn-wash: #33290f; --good: #53c556;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --other: #757575;
+    --e1: #1757ac; --e2: #2370cd; --e3: #338ced; --e4: #6aabf1; --e5: #9dc8f7; --e6: #cce3fd;
+    --v-default: #c3cad3; --v-changed: #8b74f0;
+    --v-none: repeating-linear-gradient(135deg, #767676 0 2px, #3a3a3a 2px 5px);
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: calc(var(--head, 96px) + 12px); }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+[hidden] { display: none !important; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+h1, h2, h3, p, figure { margin: 0; }
+h1 { font-size: 15px; font-weight: 650; }
+h2 { font-size: 19px; font-weight: 650; letter-spacing: -.01em; }
+h3 { font-size: 14px; font-weight: 600; }
+code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+button, select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--axis);
+  border-radius: 6px; padding: 4px 10px; }
+button { cursor: pointer; }
+button:hover:not(:disabled), select:hover { background: var(--sunken); }
+button:disabled { cursor: default; color: var(--muted); }
+
+header { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
+.bar { max-width: 1600px; margin: 0 auto; padding: 8px 24px; display: flex; flex-wrap: wrap; align-items: center;
+  gap: 8px 12px; }
+.bar.nav { padding-top: 0; gap: 2px 14px; }
+.nav a { color: var(--muted); text-decoration: none; font-size: 13px; padding: 2px 0; }
+.nav a:hover { color: var(--ink); text-decoration: underline; }
+.segments { display: inline-flex; max-width: 100%; }
+.segments button { border-radius: 0; margin-left: -1px; }
+.segments button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.segments button:last-child { border-radius: 0 6px 6px 0; }
+.segments button[aria-pressed=true] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.segments :focus-visible { position: relative; z-index: 1; }
+.push { margin-left: auto; }
+#sync { min-width: 124px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 3px 9px; border-radius: 99px;
+  background: var(--sunken); color: inherit; text-decoration: none; white-space: nowrap; }
+.chip:hover { text-decoration: underline; }
+.chip b { font-weight: 600; }
+.chip.failed { background: var(--bad); color: #fff; }
+.chip.old { background: var(--warn-wash); box-shadow: inset 0 0 0 1px var(--warn); }
+.notice { padding: 6px max(24px, calc((100% - 1552px) / 2)); margin-bottom: 8px; font-size: 13px;
+  background: var(--bad-wash);
+  box-shadow: inset 3px 0 0 var(--bad); }
+
+main { max-width: 1600px; margin: 0 auto; padding: 20px 24px 64px; transition: opacity .15s; }
+main.busy { opacity: .5; }
+header.busy::after { content: ""; position: absolute; left: 0; bottom: -1px; width: 30%; height: 2px;
+  background: var(--link); animation: loading 1.2s ease-in-out infinite alternate; }
+@keyframes loading { to { left: 70%; } }
+section { margin-top: 36px; }
+#spend { margin-top: 20px; }
+.body { display: grid; gap: 14px; margin-top: 10px; }
+.body > *, .grid > * { min-width: 0; }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--min, 380px)), 1fr)); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.card > * + * { margin-top: 10px; }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; }
+.note, .muted { color: var(--muted); }
+.note { font-size: 13px; max-width: 110ch; }
+.empty { color: var(--muted); padding: 8px 0; }
+
+.glance { display: grid; gap: 14px; grid-template-columns: repeat(3, 1fr); }
+.glance a { color: inherit; text-decoration: none; }
+.glance a:hover { border-color: var(--axis); }
+.glance .q { font-size: 12.5px; color: var(--muted); }
+.glance strong { display: block; font-size: 18px; line-height: 1.3; font-weight: 650; margin-top: 3px;
+  overflow-wrap: anywhere; }
+.glance .card > * + * { margin-top: 3px; }
+.glance .big { font-size: 28px; line-height: 1.2; letter-spacing: -.01em; }
+.glance .sub { font-size: 13px; }
+.tiles { display: grid; gap: 14px; grid-template-columns: repeat(3, 1fr); }
+.tile { padding: 10px 14px; }
+.tile > * + * { margin-top: 0; }
+.tile .label { font-size: 12.5px; color: var(--muted); }
+.tile .value { font-size: 23px; font-weight: 650; letter-spacing: -.01em; }
+.tile .under { font-size: 12.5px; color: var(--muted); }
+.warning { display: flex; flex-wrap: wrap; gap: 4px 10px; background: var(--warn-wash); border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--warn); padding: 7px 12px; font-size: 13px; }
+
+.spend-chart { display: grid; gap: 28px; grid-template-columns: minmax(0, 2.2fr) minmax(330px, 1fr); }
+.spend-chart.single { grid-template-columns: 1fr; }
+.chart { position: relative; padding: 8px 10px 0 52px; }
+.plot { position: relative; }
+.rule { position: absolute; left: 0; right: 0; height: 1px; background: var(--line); }
+.rule.base { background: var(--axis); }
+.rule span { position: absolute; right: calc(100% + 8px); top: -.72em; font-size: 12px; color: var(--muted);
+  font-variant-numeric: tabular-nums; }
+.columns { position: absolute; inset: 0; display: flex; }
+.column { flex: 1 1 0; min-width: 0; display: flex; align-items: flex-end; justify-content: center; }
+.column.gap { background: var(--warn-wash); }
+.column.on { background: var(--wash); }
+.gaps { font-size: 12px; color: var(--muted); text-align: right; margin: -6px 0 4px; }
+.stack { width: min(24px, 78%); display: flex; flex-direction: column-reverse; gap: 2px; overflow: hidden;
+  border-radius: 4px 4px 0 0; }
+.stack i { flex-basis: 0; min-height: 0; forced-color-adjust: none; }
+.days { display: flex; height: 20px; font-size: 12px; color: var(--muted); }
+.days span { flex: 1 1 0; width: 0; display: flex; justify-content: center; white-space: nowrap; padding-top: 3px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.legend span, .key { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; forced-color-adjust: none; }
+.ranked { display: grid; grid-template-columns: minmax(0, auto) minmax(50px, 1fr) auto auto; gap: 7px 12px;
+  align-items: center; }
+.ranked .row { display: contents; }
+.ranked .key, .ranked .names { min-width: 0; }
+.ranked .num, .ranked .sub { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ranked .sub { color: var(--muted); font-size: 13px; }
+.meter { height: 8px; border-radius: 0 4px 4px 0; min-width: 1px; forced-color-adjust: none; }
+.meter.zero { background: none !important; }
+.strip { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; }
+.strip i { flex-basis: 0; min-width: 2px; forced-color-adjust: none; }
+.strip.thin { height: 4px; margin-top: 4px; justify-content: flex-start; }
+.figures { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 2px 14px;
+  font-size: 13px; }
+.figures b { display: block; font-size: 15px; font-weight: 600; }
+summary { cursor: pointer; color: var(--muted); font-size: 13px; width: fit-content; }
+
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 6px 8px; text-align: left; vertical-align: top; font-weight: 400; }
+th:first-child, td:first-child { padding-left: 0; }
+th:last-child, td:last-child { padding-right: 0; }
+thead th { color: var(--muted); font-weight: 500; box-shadow: inset 0 -1px 0 var(--axis); vertical-align: bottom; }
+tbody tr + tr > * { border-top: 1px solid var(--line); }
+tbody tr.main:hover > * { background: var(--wash); }
+tbody tr.alert > * { background: var(--bad-wash); }
+tbody tr.alert > :first-child { box-shadow: -8px 0 0 var(--bad-wash), inset 3px 0 0 var(--bad); padding-left: 10px; }
+th button { border: 0; background: none; padding: 0; text-align: inherit; font-weight: 500; color: var(--muted); }
+th button:hover:not(:disabled) { background: none; color: var(--ink); }
+th[aria-sort] button { color: var(--ink); font-weight: 600; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.num { white-space: nowrap; }
+tbody .fixed { white-space: nowrap; }
+.cut { contain: inline-size; min-width: var(--min, 90px); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.cut + .cut { color: var(--muted); }
+.id { font-size: 12px; margin-right: 8px; color: var(--muted); user-select: all; -webkit-user-select: all; }
+.ranked .cut { contain: none; min-width: 0; }
+.ranked .cut + .cut { font-size: 12px; }
+.more { font-size: 13px; }
+.toggle { border: 0; background: none; padding: 0; width: 28px; height: 28px; margin: -4px 0; font-size: 17px;
+  line-height: 1; color: var(--muted); }
+.detail > td { padding: 0 0 12px 42px; border-top: 0 !important; }
+details > * + * { margin-top: 8px; }
+summary h3 { display: inline; color: var(--ink); }
+.badges { display: flex; flex-wrap: wrap; gap: 3px 5px; }
+.badge { font-size: 12px; line-height: 1.5; padding: 0 7px; border-radius: 99px; background: var(--sunken);
+  white-space: nowrap; }
+.host { white-space: normal; overflow-wrap: anywhere; }
+.badge.bad { background: var(--bad); color: #fff; font-weight: 600; }
+.badge.warn { background: var(--warn-wash); box-shadow: inset 0 0 0 1px var(--warn); }
+.badge.quiet { background: none; color: var(--muted); padding: 0; }
+.badge.ok { background: none; color: var(--good); padding: 0; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; font-size: 13px; }
+dl { margin: 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+#tip { position: fixed; z-index: 9; pointer-events: none; background: var(--surface); border: 1px solid var(--axis);
+  border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); padding: 8px 11px; font-size: 13px; max-width: 340px; }
+#tip .lines { display: grid; grid-template-columns: 14px auto auto; gap: 2px 8px; align-items: center;
+  margin-top: 4px; }
+#tip .stroke { height: 3px; border-radius: 2px; }
+#tip b { text-align: right; font-variant-numeric: tabular-nums; }
+footer { max-width: 1600px; margin: 0 auto; padding: 0 24px 32px; color: var(--muted); font-size: 12.5px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 1180px) {
+  .opt { display: none; }
+  th, td { padding: 6px; }
+}
+@media (max-width: 860px) {
+  header { position: relative; }
+  .spend-chart, .glance { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .bar { padding: 8px 12px; }
+  main { padding: 14px 12px 48px; }
+  footer { padding: 0 12px 24px; }
+  .card { padding: 12px; }
+  .tiles { grid-template-columns: minmax(0, 1fr); }
+  .chart { padding-right: 0; }
+  .segments button { padding: 4px 7px; font-size: 13px; }
+  .chip { white-space: normal; border-radius: 12px; overflow-wrap: anywhere; }
+  .figures { grid-template-columns: minmax(0, 1fr); }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .detail > td { padding-left: 12px; }
+  code { overflow-wrap: anywhere; }
+}
+@media (min-width: 1181px) {
+  .scroll { overflow: visible; }
+  thead th { position: sticky; top: var(--head, 96px); z-index: 1; background: var(--surface); }
+  .detail thead th { position: static; }
+}
+@media (prefers-reduced-motion: reduce) {
+  main { transition: none; }
+  header.busy::after { width: 100%; animation: none; }
+}
+</style>
+</head>
+<body>
+<header id="header">
+  <div class="bar">
+    <h1>agentledger</h1>
+    <div class="segments live" id="ranges" role="group" aria-label="Range"></div>
+    <label class="live"><span class="sr">Machine</span><select id="machine"></select></label>
+    <label class="live"><span class="sr">Tool</span><select id="tool"></select></label>
+    <span id="state" class="muted" role="status"></span>
+    <span class="push chips" id="chips"></span>
+    <button id="sync" class="live" type="button">Sync now</button>
+  </div>
+  <div class="notice" id="notice" role="alert" hidden></div>
+  <nav class="bar nav" aria-label="Sections" id="menu"></nav>
+</header>
+<main id="main"></main>
+<footer id="footer"></footer>
+<div id="tip" aria-hidden="true" hidden></div>
+<div id="said" class="sr" role="status"></div>
+<script id="data" type="application/json">__AGENTLEDGER_DATA__</script>
+<script>
+"use strict";
+
+// Every value in the data is text from transcripts. It reaches the page only through el() and text nodes.
+
+const embedded = JSON.parse(document.getElementById("data").textContent);
+const LIVE = embedded.live === true;
+const RANGES = [[1, "Today"], [7, "7 days"], [30, "30 days"], [90, "90 days"]];
+const REFRESH_MS = 60000;
+const POLL_MS = 1500;
+const BUSY_RETRY_MS = 3000;
+const LOAD_SYNC_AGE_S = 120;
+const ROWS = 15;
+const OLD_DATA_S = 86400;
+const SAME_READ_S = 300;
+const LONG_UNREAD_S = 7 * 86400;
+const DEFAULT_DAYS = 7;
+const MAX_DAYS = 3650;
+
+const byId = (id) => document.getElementById(id);
+
+/* ---------- elements ---------- */
+
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (name === "style") {
+      for (const [property, setting] of Object.entries(value)) node.style.setProperty(property, setting);
+    } else if (name.startsWith("on")) {
+      node.addEventListener(name.slice(2), value);
+    } else {
+      node.setAttribute(name, value === true ? "" : value);
+    }
+  }
+  node.append(...children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false));
+  return node;
+}
+
+const div = (name, ...children) => el("div", {class: name}, ...children);
+const span = (name, ...children) => el("span", {class: name}, ...children);
+const note = (...children) => el("p", {class: "note"}, ...children);
+const empty = (text) => el("p", {class: "empty"}, text);
+
+/** A card. Its title is also the name of its tables, except of those that have a name. */
+function card(title, ...children) {
+  const node = div("card", title && el("h3", {}, title), ...children);
+  for (const holder of title ? node.querySelectorAll(".holder:not([data-name])") : []) {
+    holder.dataset.name = title;
+    holder.querySelector("table").setAttribute("aria-label", title);
+  }
+  return node;
+}
+
+/** A part that is closed until the reader opens it, and that stays open when the data changes. */
+function fold(key, summary, ...children) {
+  return el("details", {open: ui.open.has(key), ontoggle: (event) =>
+    ui.open[event.target.open ? "add" : "delete"](key)}, el("summary", {"data-focus": key}, summary), ...children);
+}
+
+/** Text that is cut with an ellipsis; the full text is in the title. With ``id``, a session id is before the text. */
+function cut(text, title, id) {
+  return el("div", {class: "cut", title: title || text}, id && el("code", {class: "id"}, shortId(id)), text);
+}
+
+/**
+ * The start of a session id, which ``agentledger session`` accepts when no other id starts with it. A UUID of
+ * version 7 starts with the time, so ids of one minute differ only after 8 characters. Other ids stay whole.
+ */
+function shortId(id) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/i.test(id)) return id;
+  return id.slice(0, id[14] === "7" ? 13 : 8);
+}
+
+/** A link only for https addresses, as the text comes from a transcript. */
+function link(url, text) {
+  if (typeof url !== "string" || !url.startsWith("https://")) return span("", text);
+  return el("a", {href: url, target: "_blank", rel: "noopener noreferrer", title: url}, text);
+}
+
+/**
+ * A link to a pull request. The bare "#N" is only for an address that is pull request N on github.com. Another
+ * address shows its host, so that a wrong address cannot hide behind a label that looks right.
+ */
+function pullRequest(url, number, word = "") {
+  const short = number === null ? "PR" : word + "#" + number;
+  let address = null;
+  try { address = new URL(url); } catch (error) { return span("", short); }
+  if (address.protocol !== "https:") return span("", short);
+  const path = /^\/[^/]+\/[^/]+\/pull\/(\d+)(?:\/|$)/.exec(address.pathname);
+  const plain = address.host === "github.com" && !address.username && !address.password;
+  if (plain && path && (number === null || Number(path[1]) === number)) return link(url, word + "#" + path[1]);
+  return span("host", link(url, address.host + (number === null ? "" : " #" + number)));
+}
+
+function badge(text, kind, title) {
+  return el("span", {class: "badge " + (kind || ""), title}, text);
+}
+
+function facts(...pairs) {
+  return el("dl", {class: "facts"}, pairs.filter(Boolean).map(([name, value]) => [el("dt", {}, name),
+    el("dd", {}, value)]));
+}
+
+/* ---------- formats ---------- */
+
+const NONE = "\u2013";
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+const count = (value) => isNumber(value) ? Math.round(value).toLocaleString("en-US") : NONE;
+const plural = (value, one, many) => count(value) + " " + (value === 1 ? one : many || one + "s");
+
+function money(value) {
+  if (!isNumber(value)) return NONE;
+  if (value > 0 && value < 0.005) return "<$0.01";
+  return value < 99.995 ? "$" + value.toFixed(2) : "$" + Math.round(value).toLocaleString("en-US");
+}
+
+function tokens(value) {
+  if (!isNumber(value)) return NONE;
+  if (value < 999.5) return String(Math.round(value));
+  if (value < 999950) return (value / 1e3).toFixed(1) + "k";
+  if (value < 999.995e6) return (value / 1e6).toFixed(2) + "M";
+  return (value / 1e9).toFixed(2) + "B";
+}
+
+function percent(value) {
+  if (!isNumber(value)) return NONE;
+  if (value > 0 && value < 0.005) return "<1%";
+  if (value < 1 && value >= 0.995) return ">99%";
+  return Math.round(value * 100) + "%";
+}
+
+function duration(seconds) {
+  if (!isNumber(seconds)) return NONE;
+  const whole = Math.max(0, Math.round(seconds));
+  const pad = (value) => String(value).padStart(2, "0");
+  if (whole < 60) return whole + "s";
+  if (whole < 3600) return Math.floor(whole / 60) + "m" + pad(whole % 60) + "s";
+  return Math.floor(whole / 3600) + "h" + pad(Math.floor(whole % 3600 / 60)) + "m";
+}
+
+function age(seconds) {
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return Math.floor(seconds / 60) + "m ago";
+  if (seconds < 172800) return Math.floor(seconds / 3600) + "h ago";
+  return Math.floor(seconds / 86400) + " days ago";
+}
+
+function dateText(date) {
+  const year = date.getFullYear() === new Date().getFullYear() ? "" : " " + date.getFullYear();
+  return MONTHS[date.getMonth()] + " " + date.getDate() + year;
+}
+
+function clock(ts) {
+  if (!isNumber(ts)) return NONE;
+  const date = new Date(ts * 1000);
+  const pad = (value) => String(value).padStart(2, "0");
+  return dateText(date) + ", " + pad(date.getHours()) + ":" + pad(date.getMinutes());
+}
+
+const localDay = (date) =>
+  [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+const dayDate = (day) => {
+  const [year, month, date] = day.split("-").map(Number);
+  return new Date(year, month - 1, date);
+};
+const dayLabel = (day) => { const date = dayDate(day); return MONTHS[date.getMonth()] + " " + date.getDate(); };
+const pair = (model, effort) => (model || "no model") + (effort ? " / " + effort : "");
+const unpricedModels = () => new Set(app.data.health.unpriced.map((row) => row.model));
+
+const NO_PRICE = "no price";
+
+/** Cost as text. A row without any priced call has no price, which is not a cost of zero. */
+function cost(row) {
+  if (row.calls === 0 || row.unpriced_turns === 0) return money(row.cost);
+  const {cost: all, unpriced_calls: lost} = app.data.summary.totals;
+  const unpriced = row.unpriced_calls !== undefined ? row.unpriced_calls > 0
+    : row.unpriced_turns > 0 || (!all && lost > 0) || ("model" in row ? unpricedModels().has(row.model)
+      : row.calls > 0 && unpricedModels().size > 0);
+  return unpriced && !row.cost ? NO_PRICE : money(row.cost);
+}
+
+const hasPrice = (row) => cost(row) !== NO_PRICE;
+
+/** A share of the cost, or the number of calls when their cost is not known. */
+const shareText = (row) => isNumber(row.share) || hasPrice(row) ? percent(row.share) : plural(row.calls, "call");
+
+function costCell(row) {
+  if (!row.unpriced_calls || !hasPrice(row)) return cost(row);
+  return el("span", {title: plural(row.unpriced_calls, "call") + " without a price not counted"}, cost(row) + " +?");
+}
+
+/** A median or an average of a cost. It names the number of its turns or runs when some have no full price. */
+function averageCell(value, all, unpriced, word) {
+  if (!unpriced) return money(value);
+  return el("div", {title: plural(unpriced, word) + (unpriced === 1 ? " has" : " have") + " calls without a price"},
+    money(value), all > unpriced && div("muted", "on " + count(all - unpriced) + " of " + plural(all, word)));
+}
+
+const averageColumn = (label, value, group, word = "turn", all = word + "s") => num(label, value, null,
+  {cell: (row) => averageCell(value(row), group(row)[all], group(row)["unpriced_" + word + "s"], word)});
+
+/* ---------- state ---------- */
+
+const app = {data: embedded.meta ? embedded : null, want: {days: 7, machine: null, tool: null}, seq: 0, abort: null,
+  loading: false, loadedAt: 0, error: null, sync: null, polling: false, repeatAll: null};
+const ui = {stack: "model", sort: new Map(), all: new Set(), open: new Set(), slots: new Map()};
+
+/* ---------- color: one key keeps one color ---------- */
+
+const SLOTS = 6;
+const TOOLS = ["claude", "codex", "antigravity"];
+const DEFINITION_TOOLS = ["claude", "codex"]; // the tools whose definition files are read
+const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
+const ROLES = {main: "main sessions", sub: "agents"};
+const ROLE_COLORS = {main: "var(--s1)", sub: "var(--s3)"};
+
+const COLOR_STORE = "agentledger.model-colors";
+const COLOR_MEMORY = 40;
+
+/** The color slots of the models seen before, the one seen last at the end. The browser can refuse storage. */
+function readModelColors() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(COLOR_STORE));
+    return new Map(stored.filter(([model, slot]) => typeof model === "string" && Number.isInteger(slot) && slot >= 1
+      && slot <= SLOTS).slice(-COLOR_MEMORY));
+  } catch (error) { return new Map(); }
+}
+ui.colors = readModelColors();
+
+/**
+ * Give the costly models of the data a color each. A model gets the color that it had before, on this day or on an
+ * earlier one, unless a more costly model of the data has it. A new model gets the free color not used for longest.
+ */
+function assignModelColors(models) {
+  const known = ui.colors;
+  const slots = new Map();
+  const free = new Set(Array.from({length: SLOTS}, (_, index) => index + 1));
+  const give = (model, slot) => { slots.set(model, slot); free.delete(slot); };
+  const again = (model) => { if (!slots.has(model) && free.has(known.get(model))) give(model, known.get(model)); };
+  const shown = models.slice(0, SLOTS);
+  shown.forEach(again);
+  const lastUse = [...known.values()];
+  for (const model of shown.filter((name) => !slots.has(name))) {
+    give(model, [...free].sort((a, b) => lastUse.lastIndexOf(a) - lastUse.lastIndexOf(b) || a - b)[0]);
+  }
+  ui.slots = slots;
+  for (const [model, slot] of [...slots].reverse()) { known.delete(model); known.set(model, slot); }
+  for (const model of [...known.keys()].slice(0, -COLOR_MEMORY)) known.delete(model);
+  try { localStorage.setItem(COLOR_STORE, JSON.stringify([...known])); } catch (error) { /* no storage */ }
+}
+
+/** Return the color of ``key`` in a dimension, or null when it belongs to "other". */
+function colorOf(dimension, key) {
+  if (dimension === "role") return ROLE_COLORS[key] || null;
+  if (dimension === "effort") {
+    const step = EFFORTS.indexOf(key);
+    return step < 0 ? null : "var(--e" + (step + 1) + ")";
+  }
+  const slot = dimension === "model" ? ui.slots.get(key)
+    : (dimension === "tool" ? TOOLS : app.data.meta.machines_available).indexOf(key) + 1;
+  return slot >= 1 && slot <= SLOTS ? "var(--s" + slot + ")" : null;
+}
+
+/* ---------- tooltip ---------- */
+
+const tip = byId("tip");
+
+function showTip(anchor, ...children) {
+  tip.replaceChildren(...children.filter(Boolean));
+  tip.hidden = false;
+  const box = anchor.getBoundingClientRect();
+  const left = box.right + 10 + tip.offsetWidth > window.innerWidth ? box.left - tip.offsetWidth - 10 : box.right + 10;
+  tip.style.left = Math.max(8, left) + "px";
+  tip.style.top = Math.max(8, Math.min(box.top, window.innerHeight - tip.offsetHeight - 8)) + "px";
+}
+
+const hideTip = () => { tip.hidden = true; };
+
+/* ---------- charts ---------- */
+
+function niceTicks(top) {
+  if (!(top > 0)) return [0];
+  const rough = top / 3;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 5, 10].map((factor) => factor * power).find((candidate) => candidate >= rough);
+  const ticks = [];
+  for (let index = 0; index * step < top + step * 0.999; index += 1) ticks.push(index * step);
+  return ticks;
+}
+
+const DAY_LABEL_PX = 50;
+const axisMoney = (value) => "$" + (Math.abs(value - Math.round(value)) > 1e-9 ? value.toFixed(2)
+  : Math.round(value).toLocaleString("en-US"));
+
+/** The local dates of the range from the first one with data, also those without data, and at least a week. */
+function rangeDays() {
+  const {days, end} = app.data.meta;
+  const first = firstDay(app.data);
+  const found = new Set(app.data.summary.by_day.map((row) => row.key));
+  const date = new Date(end * 1000);
+  for (let back = 0; back < days && back < 400 && (back < 7 || localDay(date) >= first); back += 1) {
+    found.add(localDay(date));
+    date.setDate(date.getDate() - 1);
+  }
+  return [...found].filter(Boolean).sort();
+}
+
+/** Show as many day labels as the real width of each chart has room for, counted back from the last day. */
+function fitDayLabels(root) {
+  for (const row of root.querySelectorAll(".days")) {
+    const labels = [...row.children];
+    const every = Math.max(1, Math.ceil(labels.length * DAY_LABEL_PX / (row.clientWidth || 200)));
+    labels.forEach((label, index) => {
+      label.style.visibility = (labels.length - 1 - index) % every === 0 ? "" : "hidden";
+    });
+  }
+}
+
+/**
+ * Stacked bars per day. ``values``: day -> series key -> cost. ``series``: {key, label, color}, bottom first.
+ * ``scale``: the highest day of a group of charts that share one scale. ``behind``: {name, day} of the machines
+ * without data after ``day``. ``unpriced``: day -> series key, or "all", -> number of calls without a price.
+ */
+function dayChart({title, days, values, series, height, focus, scale, behind = [], unpriced = new Map()}) {
+  const totals = days.map((day) => series.reduce((sum, item) => sum + ((values.get(day) || {})[item.key] || 0), 0));
+  const ticks = niceTicks(scale || Math.max(...totals, 0));
+  const top = ticks[ticks.length - 1] || 1;
+  const missing = (day) => behind.filter((row) => row.day < day).map((row) => row.name).join(", ");
+  const gaps = behind.filter((row) => row.day < days[days.length - 1]).map((row) => "no data from " + row.name
+    + (row.day ? " after " + dayLabel(row.day) : "")).join("; ");
+  const said = (day, key, value) => cost({cost: value, unpriced_calls: (unpriced.get(day) || {})[key] || 0});
+  let active = days.length - 1;
+
+  const columns = days.map((day, index) => {
+    const parts = series.filter((item) => ((values.get(day) || {})[item.key] || 0) / top * height >= 1);
+    const stack = el("div", {class: "stack", style: {height: totals[index] / top * 100 + "%"}},
+      segments(parts.map((item) => ({color: item.color, value: values.get(day)[item.key]}))));
+    return el("div", {class: "column" + (missing(day) ? " gap" : ""), onpointerenter: () => select(index),
+      onpointerleave: clear}, stack);
+  });
+  function select(index) {
+    clear();
+    active = index;
+    columns[index].classList.add("on");
+    const day = days[index];
+    const lines = series.map((item) => {
+      const value = (values.get(day) || {})[item.key] || 0;
+      return {item, value, text: said(day, item.key, value)};
+    }).filter((line) => line.value > 0 || line.text === NO_PRICE).reverse();
+    const head = WEEKDAYS[dayDate(day).getDay()] + ", " + dayLabel(day) + ": ";
+    const total = said(day, "all", totals[index]);
+    showTip(columns[index], div("", head, el("strong", {}, total)),
+      div("lines", lines.map(({item, text: amount}) => [el("i", {class: "stroke", style: {background: item.color}}),
+        span("", item.label), el("b", {}, amount)])),
+      missing(day) && div("muted", "without " + missing(day)));
+    return [head + total, ...lines.map((line) => line.item.label + " " + line.text),
+      missing(day) && "without " + missing(day)].filter(Boolean).join(". ");
+  }
+  function clear() {
+    columns.forEach((column) => column.classList.remove("on"));
+    hideTip();
+  }
+  function leave() {
+    clear();
+    byId("said").textContent = "";
+  }
+  function move(event) {
+    const step = {ArrowLeft: -1, ArrowRight: 1}[event.key];
+    if (event.key === "Escape") clear();
+    if (!step) return;
+    event.preventDefault();
+    byId("said").textContent = select(Math.max(0, Math.min(days.length - 1, active + step)));
+  }
+  const best = totals.indexOf(Math.max(...totals));
+  const summary = title + ". " + plural(days.length, "day") + ", "
+    + money(totals.reduce((sum, value) => sum + value, 0))
+    + " in total. Highest day: " + dayLabel(days[best]) + ", " + money(totals[best])
+      + (gaps && ". Marked days have " + gaps) + ". Arrow keys move between days.";
+  return el("div", {class: "chart", tabindex: 0, role: "group", "aria-label": summary, "data-focus": focus,
+    onkeydown: move,
+    onfocus: (event) => { if (event.target.matches(":focus-visible")) select(active); }, onblur: leave},
+    gaps && div("gaps", gaps),
+    el("div", {class: "plot", style: {height: height + "px"}},
+      ticks.map((tick) => el("div", {class: "rule" + (tick === 0 ? " base" : ""),
+        style: {bottom: tick / top * 100 + "%"}},
+        span("", axisMoney(tick)))),
+      div("columns", columns)),
+    el("div", {class: "days", "aria-hidden": "true"}, days.map((day) => span("", dayLabel(day)))));
+}
+
+/** One bar per row on a common scale. Rows: {label, title, color, value, text, sub, under (a line below the label)}. */
+function ranked(rows, scale) {
+  const top = scale || Math.max(...rows.map((row) => row.value || 0), 0) || 1;
+  return div("ranked", rows.map((row) => el("div", {class: "row"},
+    div("key", row.swatch && el("i", {class: "swatch", style: {background: row.color}}),
+      div("names", cut(row.label, row.title), row.under && cut(row.under))),
+    el("div", {class: "meter" + (row.value > 0 ? "" : " zero"),
+      style: {width: Math.min(1, (row.value || 0) / top) * 100 + "%", background: row.color || "var(--s1)"}}),
+    span("num", row.text), span("sub", row.sub || ""))));
+}
+
+/** The parts of a stack or a strip. Flex weights below a sum of 1 do not fill the box, so each is a share. */
+function segments(parts) {
+  const total = parts.reduce((sum, part) => sum + part.value, 0);
+  return parts.map((part) =>
+    el("i", {title: part.title, style: {background: part.color, "flex-grow": part.value / total}}));
+}
+
+function strip(parts, name) {
+  return el("div", {class: "strip " + (name || "")}, segments(parts.filter((part) => part.value > 0)));
+}
+
+const legend = (items) => div("legend", items.map((item) =>
+  span("", el("i", {class: "swatch", style: {background: item.color}}), item.label)));
+
+const roleLegend = () => legend([{color: ROLE_COLORS.main, label: "main session"},
+  {color: ROLE_COLORS.sub, label: "agents"}]);
+
+/** A cost with a bar under it: its length is the cost, its two parts are main session and agents. */
+function splitCell(row, top) {
+  const bar = strip([{value: row.main_cost, color: ROLE_COLORS.main}, {value: row.sub_cost, color: ROLE_COLORS.sub}],
+    "thin");
+  bar.style.width = (top > 0 ? Math.max(3, row.cost / top * 100) : 0) + "%";
+  return el("div", {title: hasPrice(row) && "main session " + money(row.main_cost) + ", agents " + money(row.sub_cost)},
+    costCell(row),
+    row.cost > 0 && bar);
+}
+
+/* ---------- tables ---------- */
+
+const text = (label, value, more) => Object.assign({label, value}, more);
+const num = (label, value, format, more) => Object.assign({label, value, num: true,
+  cell: (row) => (format || count)(value(row))}, more);
+const costColumn = (more) => Object.assign({label: "Cost", num: true, cell: costCell,
+  value: (row) => hasPrice(row) ? row.cost : null}, more);
+const splitColumn = (rows) => {
+  const top = Math.max(...rows.map((row) => row.cost || 0), 0);
+  return costColumn({cell: (row) => splitCell(row, top), width: "110px"});
+};
+const cutColumn = (label, value, more) => Object.assign({label, value, width: "30%",
+  cell: (row) => cut(value(row) || NONE)}, more);
+
+function compare(left, right, direction) {
+  const missing = (value) => value === null || value === undefined || value === "";
+  if (missing(left) || missing(right)) return missing(left) - missing(right);
+  if (typeof left === "string" || typeof right === "string") {
+    return direction * String(left).localeCompare(String(right));
+  }
+  return direction * (left - right);
+}
+
+/**
+ * The column that the rows of a report are sorted by: ``label`` when the rows are in its order, else none. A row
+ * without a price counts as a cost of zero there.
+ */
+function firstSort(columns, rows, label) {
+  const index = columns.findIndex((column) => column.label === label);
+  if (index < 0) return null;
+  const values = rows.map((row) => columns[index].value(row) || (columns[index].num ? 0 : ""));
+  const direction = [-1, 1].find((way) => values.every((value, at) => !at || compare(values[at - 1], value, way) <= 0));
+  return direction ? {index, direction} : null;
+}
+
+/**
+ * A table that sorts on a click on a column head and shows a limited number of rows first.
+ * Columns: {label, value(row), cell(row), num, hint, width, optional}. The first text column names the row.
+ * Options: name (when it is not the title of the card), by (label of the column that the rows are sorted by), limit,
+ * key(row), detail(row), detailName(row), alert(row), total (rows before the limit of the report), none (text for no
+ * rows).
+ */
+function table(id, columns, rows, options = {}) {
+  if (!rows.length) return empty(options.none || "Nothing in this range.");
+  const holder = el("div", {class: "holder", "data-name": options.name});
+  const limit = options.limit || ROWS;
+  const initial = firstSort(columns, rows, options.by || "Cost");
+  const heads = columns.findIndex((column) => !column.num);
+
+  function sortBy(index) {
+    const now = ui.sort.get(id) || initial;
+    const first = columns[index].num ? -1 : 1;
+    ui.sort.set(id, {index, direction: now && now.index === index ? -now.direction : first});
+    redraw();
+  }
+  function redraw() { keepFocus(draw); }
+  function heading(column, index) {
+    const sort = ui.sort.get(id) || initial;
+    const on = sort && sort.index === index;
+    return el("th", {scope: "col", class: cellClass(column), style: column.width ? {width: column.width} : null,
+      "aria-sort": on ? (sort.direction > 0 ? "ascending" : "descending") : null},
+      el("button", {type: "button", title: column.hint, "data-focus": id + ":sort:" + index,
+        onclick: () => sortBy(index)},
+        column.label + (on ? (sort.direction > 0 ? " \u2191" : " \u2193") : "")));
+  }
+  function bodyRow(row) {
+    const key = options.detail && id + ":" + options.key(row);
+    const open = key && ui.open.has(key);
+    const toggle = key && el("button", {class: "toggle", type: "button", "aria-expanded": String(open),
+      "data-focus": key,
+      "aria-label": options.detailName(row), onclick: () => { ui.open[open ? "delete" : "add"](key); redraw(); }},
+      open ? "\u25be" : "\u25b8");
+    const cells = columns.map((column, index) =>
+      el(index === heads ? "th" : "td", {class: cellClass(column), scope: index === heads && "row"},
+        column.cell ? column.cell(row) : column.value(row) || NONE));
+    if (toggle) cells.unshift(el("td", {class: "fixed"}, toggle));
+    const line = el("tr", {class: "main" + (options.alert && options.alert(row) ? " alert" : "")}, cells);
+    return open ? [line, el("tr", {class: "detail"}, el("td", {colspan: cells.length}, options.detail(row)))] : line;
+  }
+  function draw() {
+    const sort = ui.sort.get(id);
+    const value = sort && columns[sort.index] && columns[sort.index].value;
+    const sorted = value ? [...rows].sort((a, b) => compare(value(a), value(b), sort.direction)) : rows;
+    const all = ui.all.has(id);
+    const hidden = rows.length - limit;
+    const beyond = options.total > rows.length
+      ? "The report has the " + count(rows.length) + " most expensive of " + count(options.total) + "." : "";
+    holder.replaceChildren(
+      div("scroll", el("table", {"aria-label": holder.dataset.name},
+        el("thead", {}, el("tr", {}, options.detail && el("th", {}, span("sr", "Open")), columns.map(heading))),
+        el("tbody", {}, (all ? sorted : sorted.slice(0, limit)).map(bodyRow)))),
+      ...(hidden > 0 || beyond ? [div("head more", hidden > 0 ? el("button", {type: "button", "data-focus": id + ":all",
+        onclick: () => { ui.all[all ? "delete" : "add"](id); redraw(); }},
+        all ? "Show " + limit + " rows" : "Show all " + count(rows.length)) : span(""), span("muted", beyond))] : []));
+    if (holder.children.length > 1) holder.children[1].style.marginTop = "8px";
+  }
+  draw();
+  return holder;
+}
+
+const cellClass = (column) =>
+  [column.num && "num", column.optional && "opt", column.fixed && "fixed"].filter(Boolean).join(" ") || null;
+
+/** Run a change of the page and give the focus back to the control that had it. */
+function keepFocus(change) {
+  const active = document.activeElement;
+  const key = active && active.getAttribute("data-focus");
+  change();
+  if (!key || document.contains(active)) return;
+  const again = [...document.querySelectorAll("[data-focus]")].find((node) => node.getAttribute("data-focus") === key);
+  if (again) again.focus({preventScroll: true});
+}
+
+/* ---------- sections ---------- */
+
+function groupCost(rows, field) {
+  const groups = new Map();
+  for (const row of rows) {
+    const sums = groups.get(row[field]) || {key: row[field], cost: 0, calls: 0, unpriced_calls: 0};
+    for (const name of ["cost", "calls", "unpriced_calls"]) sums[name] += row[name] || 0;
+    groups.set(row[field], sums);
+  }
+  return [...groups.values()].sort((a, b) => b.cost - a.cost || b.calls - a.calls);
+}
+
+const STACKS = [["model", "Model"], ["machine", "Machine"], ["tool", "Tool"], ["role", "Main or agents"],
+  ["effort", "Effort"]];
+
+function keyLabel(dimension, key) {
+  if (key === null || key === "") return dimension === "effort" ? "no effort level" : "unknown " + dimension;
+  return dimension === "role" ? ROLES[key] || key : key;
+}
+
+function glance(data) {
+  const waste = rebuildTotals(data);
+  const total = data.summary.totals.cost;
+  const spent = spendAnswer(data);
+  const routing = routingAnswer(data);
+  const item = (target, question, answer, under, big) => el("a", {class: "card", href: "#" + target},
+    div("q", question), el("strong", {class: big ? "big" : null}, answer),
+    under.filter(Boolean).map((line) => div("sub muted", line)));
+  return div("glance",
+    item("spend", "Where did the money go?", spent.answer, spent.under, true),
+    item("routing", "Do the routing rules work?", routing.answer, routing.under),
+    item("waste", "Where is money wasted?",
+      waste.extra > 0 ? "Known waste: " + money(waste.extra) + " in cache rebuilds"
+        : waste.unpriced ? plural(waste.events, "cache rebuild") + ", cost not known"
+        : waste.events ? plural(waste.events, "cache rebuild") + " at no extra cost" : "No cache rebuilds found",
+      [waste.worst && "Main cause: " + CAUSES[waste.worst.cause].toLowerCase() + ", " + money(waste.worst.extra_cost)
+        + " in " + plural(waste.worst.events, "rebuild"),
+      (waste.extra > 0 && total > 0 ? percent(waste.extra / total)
+        + (data.summary.totals.unpriced_calls ? " of known cost; cache" : " of all cost; cache") : "Cache")
+        + " hit rate " + percent(data.efficiency.cache.overall),
+      waste.extra > 0 && waste.unpriced ? "This counts cache rebuilds with a price only ("
+        + (waste.unpriced === 1 ? "1 has" : count(waste.unpriced) + " have") + " none), not other waste."
+        : "This counts cache rebuilds only, not other waste."]));
+}
+
+/** The first card: the total of the range, then where it went. */
+function spendAnswer(data) {
+  const {totals, by_model: models, by_machine: machines} = data.summary;
+  const {days, end, machine} = data.meta;
+  const share = (row) => percent(row.cost / totals.cost) + " ";
+  const missing = days === 1 ? machinesBehind(data, localDay(new Date(end * 1000))) : [];
+  const unpriced = data.summary.unpriced.map((row) => (row.model || "unknown model") + " (" + count(row.calls) + ")");
+  if (!hasPrice(totals)) {
+    return {answer: plural(totals.unpriced_calls, "call") + " without a price",
+      under: ["The cost" + (days === 1 ? " of today" : " of these " + days + " days") + " is not known. No price for: "
+        + unpriced.join(", "), ["Set one: ", priceCommand(data.summary.unpriced[0].model)],
+      missing.length > 0 && "without " + missing.join(", ")]};
+  }
+  const agents = data.features.sub_share;
+  return {
+    answer: cost(totals) + (days === 1 ? " today" : " in " + days + " days"),
+    under: [
+      totals.cost > 0 && models.slice(0, 2).filter((row) => row.cost > 0)
+        .map((row) => share(row) + keyLabel("model", row.key)).join(", "),
+      totals.cost > 0 && [!machine && machines.length > 0 && share(machines[0]) + "on " + machines[0].key,
+        isNumber(agents) && percent(agents) + " in agents"].filter(Boolean).join(", "),
+      totals.unpriced_calls > 0 && "not counted, no price: " + unpriced.join(", "),
+      missing.length > 0 && "without " + missing.join(", ")],
+  };
+}
+
+const MIN_CHECKED = 0.2;
+
+/** The routing card. Each statement needs verdicts for a fair part of what it is about: MIN_CHECKED. */
+function routingAnswer(data) {
+  const {model, effort, runs, checked, exact} = agentVerdicts(data.routing.agents);
+  const sum = (name) => data.routing.main.reduce((total, row) => total + row[name], 0);
+  const [mainCost, other] = [sum("cost"), sum("other_cost")];
+  const mainChecked = sum("default_cost") + other;
+  const mainShare = mainCost > 0 ? mainChecked / mainCost : 0;
+  const runShare = runs ? checked / runs : 0;
+  const noPrice = sum("unpriced_calls");
+  const unknownPart = data.routing.main.some((row) => row.other_share === null
+    && row.default_cost + row.other_cost > 0);
+  const left = unknownPart ? "Share of main-session cost on another model not known: calls without a price"
+    : percent(other / mainChecked) + " of checked main-session cost on another model";
+  const covered = [mainCost > 0 && percent(mainShare) + " of " + (noPrice ? "known " : "") + "main-session cost",
+    runs > 0 && (exact ? "" : "at least ") + count(checked) + " of " + plural(runs, "agent run")].filter(Boolean);
+  const wrong = [model.mismatch && plural(model.mismatch, "run") + " on the wrong model",
+    effort.mismatch && plural(effort.mismatch, "run") + " at the wrong effort"].filter(Boolean);
+  const asked = [model.override && plural(model.override, "run") + " used a model",
+    effort.override && plural(effort.override, "run") + " used an effort level"].filter(Boolean);
+  let answer;
+  if (!mainChecked && !checked) answer = "Nothing could be checked";
+  else if (mainShare < MIN_CHECKED && runShare < MIN_CHECKED) {
+    const part = covered[mainChecked > 0 ? 0 : covered.length - 1];
+    answer = "Too early to say: " + (part.startsWith("at least") ? "" : "only ") + part + " could be checked";
+  } else if (wrong.length) answer = wrong.join(", ");
+  else if (runShare < MIN_CHECKED) answer = left;
+  else if (asked.length) answer = "No mismatch. " + asked.join(" and ") + " that the request gave.";
+  else answer = "All checked agent runs ran as defined";
+  const line = (name, counts) => counts.match + counts.override + counts.mismatch > 0 && name + ": "
+    + count(counts.match) + " as defined, " + count(counts.override) + " by request, " + count(counts.mismatch)
+    + " mismatched";
+  return {answer, under: [
+    covered.length > 0 && "Checked: " + covered.join(", "),
+    line("Agent model", model), line("Agent effort", effort),
+    !mainCost && noPrice > 0 && "Main sessions: cost not known, " + plural(noPrice, "call") + " without a price",
+    mainShare >= MIN_CHECKED && answer !== left && left]};
+}
+
+function renderSpend(data) {
+  const {totals, unpriced, cube} = data.summary;
+  const stats = data.turns.stats;
+  const tile = (label, value, under) => div("card tile", div("label", label), div("value", value), div("under", under));
+  const {days, start, end} = data.meta;
+  const {periods} = data.overview;
+  const today = new Date(end * 1000);
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  const [noToday, noYesterday] = [today, yesterday].map((date) => machinesBehind(data, localDay(date)));
+  const unread = (names, sums) => names.length > 0 && names.length === currentMachines(data).length && !sums.calls;
+  const without = (names) => names.length ? "without " + names.join(", ") : "";
+  const first = firstDay(data);
+  const late = first > localDay(new Date(start * 1000));
+  const from = first && dateText(dayDate(first));
+  const dayCount = first ? Math.round((dayDate(localDay(today)) - dayDate(first)) / 86400000) + 1 : 1;
+  const perDay = count(totals.turns / Math.max(1, dayCount)) + " per day" + (late ? " since " + from : "");
+  const left = stats.unpriced_turns || 0;
+  const lastDay = unread(noYesterday, periods.yesterday) ? tile("Cost yesterday", NONE, "not read yesterday")
+    : tile("Cost yesterday", cost(periods.yesterday),
+      [plural(periods.yesterday.calls, "call"), without(noYesterday)].filter(Boolean).join(", "));
+  const thisDay = unread(noToday, periods.today) ? tile("Cost today", NONE, unread(noYesterday, periods.yesterday)
+    ? "not read today, nor yesterday" : "not read today; yesterday " + cost(periods.yesterday)
+      + (noYesterday.length ? " " + without(noYesterday) : ""))
+    : tile("Cost today", cost(periods.today), (noToday.length > noYesterday.length ? without(noToday) + "; " : "")
+      + "yesterday " + cost(periods.yesterday)
+      + (noYesterday.length ? (noToday.length > noYesterday.length ? " " : "; both ") + without(noYesterday) : ""));
+  return [
+    div("tiles", days === 1 ? lastDay : thisDay,
+      tile("Turns", count(totals.turns), days > 1 ? perDay : "prompts by a person"),
+      tile("Median cost per turn", money(stats.cost_median), [
+        stats.turns > left && "90th percentile " + money(stats.cost_p90),
+        stats.turns > left && left > 0 && "median of " + plural(stats.turns - left, "turn"),
+        left > 0 && plural(left, "turn") + (left === 1 ? " has" : " have") + " calls without a price"]
+        .filter(Boolean).join("; "))),
+    unpriced.length > 0 && hasPrice(totals) && div("warning",
+      el("strong", {}, plural(totals.unpriced_calls, "call") + " without a price"),
+      span("", "not in any sum: " + unpriced.map((row) => (row.model || "unknown model") + " (" + count(row.calls)
+        + ")").join(", ")),
+      el("a", {href: "#health"}, "Set a price")),
+    div("card", spendChart(data, cube, rangeDays()),
+      note("Costs are API list prices of the tokens, not a bill. Times are local. "
+        + (late ? "Data in this range starts " + from + ". " : "") + dataAge(data))),
+  ];
+}
+
+const firstDay = (data) => data.summary.by_day.map((row) => row.key).filter(Boolean).sort()[0] || "";
+
+const chosenMachines = (data) => data.health.machines.filter((row) => !data.meta.machine
+  || row.name === data.meta.machine);
+
+/** The machines whose last good read is long before the newest one, for example a machine that is no longer used. */
+function longUnread(data) {
+  const newest = Math.max(...data.health.machines.map((row) => row.last_ok_at || 0));
+  return data.health.machines.filter((row) => row.last_ok_at !== null && newest - row.last_ok_at > LONG_UNREAD_S);
+}
+
+/** The machines that a figure must name when it is without them. One that is long unread counts only when chosen. */
+const currentMachines = (data) => data.meta.machine ? chosenMachines(data)
+  : data.health.machines.filter((row) => !longUnread(data).includes(row));
+
+/** The machines without a good read on ``day`` or later: the data of that day does not have them. */
+const machinesBehind = (data, day) => currentMachines(data)
+  .filter((row) => row.last_ok_at === null || localDay(new Date(row.last_ok_at * 1000)) < day).map((row) => row.name);
+
+/** To what time the data goes: one time when all machines were read together, else one for each machine. */
+function dataAge(data) {
+  const chosen = chosenMachines(data);
+  if (!chosen.length) return "Data up to " + clock(data.meta.end) + ".";
+  const old = longUnread(data).filter((row) => chosen.includes(row));
+  const machines = chosen.filter((row) => !old.includes(row));
+  const times = machines.map((row) => row.last_ok_at || 0);
+  const oldest = Math.min(...times);
+  const together = oldest > 0 && Math.max(...times) - oldest <= SAME_READ_S;
+  return [machines.length > 0 && (together ? "Data up to " + clock(oldest) + "."
+    : "Data: " + machines.map((row) => row.name + (row.last_ok_at ? " up to " + clock(row.last_ok_at)
+      : " never read")).join("; ") + "."),
+  ...old.map((row) => row.name + ": last read " + dateText(new Date(row.last_ok_at * 1000)) + ".")]
+    .filter(Boolean).join(" ");
+}
+
+function spendChart(data, cube, days) {
+  const dimension = ui.stack;
+  const groups = groupCost(cube, dimension);
+  const order = {effort: EFFORTS, tool: TOOLS, machine: data.meta.machines_available, role: ["main", "sub"]}[dimension];
+  const own = groups.filter((group) => colorOf(dimension, group.key));
+  const rest = groups.filter((group) => !colorOf(dimension, group.key));
+  if (order) own.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+  const series = own.map((group) => ({key: "=" + group.key, label: keyLabel(dimension, group.key), group,
+    color: colorOf(dimension, group.key)}));
+  if (rest.length) {
+    const sum = (name) => rest.reduce((total, group) => total + group[name], 0);
+    series.push({key: "other", color: "var(--other)",
+      label: rest.length === 1 ? keyLabel(dimension, rest[0].key) : rest.length + " other "
+        + (dimension === "effort" ? "levels" : dimension + "s"),
+      title: rest.map((group) => keyLabel(dimension, group.key) + " " + cost(group)).join(", "),
+      group: {cost: sum("cost"), calls: sum("calls"), unpriced_calls: sum("unpriced_calls")}});
+  }
+  const named = new Set(own.map((group) => group.key));
+  const [values, unpriced] = [new Map(days.map((day) => [day, {}])), new Map(days.map((day) => [day, {}]))];
+  for (const row of cube) {
+    const key = named.has(row[dimension]) ? "=" + row[dimension] : "other";
+    if (!values.has(row.day)) continue;
+    const [costs, calls] = [values.get(row.day), unpriced.get(row.day)];
+    costs[key] = (costs[key] || 0) + (row.cost || 0);
+    for (const name of [key, "all"]) calls[name] = (calls[name] || 0) + (row.unpriced_calls || 0);
+  }
+  const total = groups.reduce((sum, group) => sum + group.cost, 0);
+  const title = "Cost per day by " + (dimension === "role" ? "main session or agents" : dimension);
+  const list = ranked(series.map((item) => ({label: item.label, title: item.title, color: item.color, swatch: true,
+    value: item.group.cost, text: costCell(item.group), sub: total && item.group.cost ? percent(item.group.cost / total)
+      : hasPrice(item.group) ? "" : plural(item.group.calls, "call")})));
+  const switches = el("div", {class: "segments", role: "group", "aria-label": "Stack by"}, STACKS.map(([key, label]) =>
+    el("button", {type: "button", "aria-pressed": String(key === dimension), "data-focus": "stack:" + key,
+      onclick: () => { ui.stack = key; if (LIVE) writeAddress(false); keepFocus(() => fill("spend")); }}, label)));
+  const single = days.length === 1;
+  const plotted = !single && hasPrice(data.summary.totals);
+  const behind = currentMachines(data).map((row) => ({name: row.name,
+    day: row.last_ok_at === null ? "" : localDay(new Date(row.last_ok_at * 1000))}));
+  return [
+    div("head", el("h3", {}, single ? title.replace("per day", "today") : title), switches),
+    !plotted && !single && empty("No chart: no call in this range has a price."),
+    div("spend-chart" + (plotted ? "" : " single"),
+      plotted && dayChart({title, days, values, series, height: 210, focus: "spend-chart", behind, unpriced}), list),
+    !single && dayTable(days, values, unpriced, series, title),
+  ];
+}
+
+/** The numbers of a day chart as a table. */
+function dayTable(days, values, unpriced, series, name) {
+  const key = "table:spend";
+  const rows = days.map((day) => ({day, values: values.get(day), unpriced: unpriced.get(day)})).reverse();
+  const column = (label, name, value) => costColumn({label, value, cell: (row) =>
+    costCell({cost: value(row), unpriced_calls: row.unpriced[name] || 0})});
+  return fold(key, "Show as a table",
+    table("days", [text("Day", (row) => row.day, {cell: (row) => dayLabel(row.day), fixed: true}),
+      ...series.map((item) => column(item.label, item.key, (row) => row.values[item.key] || 0)),
+      column("All", "all", (row) => series.reduce((sum, item) => sum + (row.values[item.key] || 0), 0))], rows,
+    {name, by: "Day"}));
+}
+
+/* ----- routing ----- */
+
+const VERDICT_COLORS = {default_cost: "var(--v-default)", other_cost: "var(--v-changed)", none_cost: "var(--v-none)"};
+const VERDICT_LABELS = {default_cost: "on the default model", other_cost: "on another model", none_cost: "no verdict"};
+
+function agentVerdicts(rows) {
+  const sums = {model: {match: 0, override: 0, mismatch: 0, none: 0},
+    effort: {match: 0, override: 0, mismatch: 0, none: 0},
+    mismatchCost: 0, runs: 0, checked: 0, exact: true};
+  for (const row of rows) {
+    const [least, most] = [Math.min(row.model.none, row.effort.none), Math.max(row.model.none, row.effort.none)];
+    const given = isNumber(row.checked);
+    sums.runs += row.runs;
+    sums.checked += given ? row.checked : row.runs - least; // without the key: at least so many have a verdict
+    sums.exact = sums.exact && (given || least === 0 || most === row.runs);
+    for (const part of ["model", "effort"]) {
+      for (const name of Object.keys(sums[part])) sums[part][name] += row[part][name];
+    }
+    sums.mismatchCost += row.mismatch_cost;
+  }
+  return sums;
+}
+
+function verdicts(counts) {
+  return div("badges",
+    counts.mismatch > 0 && badge(count(counts.mismatch) + " mismatch", "bad",
+      "Not as defined, and the spawn call did not ask for it"),
+    counts.match > 0 && badge("\u2713 " + count(counts.match), "ok", "Ran as defined"),
+    counts.override > 0 && badge(count(counts.override) + " override", "",
+      "The spawn call asked for another value and got it"),
+    counts.none > 0 && badge(count(counts.none) + " no verdict", "quiet",
+      "No definition was known when the run started, it says inherit, or the transcript does not name the value"));
+}
+
+function mainCard(row, days, scale) {
+  const names = ["default_cost", "other_cost", "none_cost"];
+  const others = row.by_model.filter((item) => item.other_cost > 0).map((item) => (item.model || "unknown") + " "
+    + money(item.other_cost));
+  const series = names.map((name) => ({key: name, label: VERDICT_LABELS[name], color: VERDICT_COLORS[name]}));
+  const recent = row.defined.since > app.data.meta.start;
+  const known = hasPrice(row);
+  const unpriced = row.by_model.filter((item) => item.unpriced_calls > 0).map((item) => (item.model || "unknown") + " "
+    + count(item.unpriced_calls)).join(", ");
+  const lost = new Map(days.map((day) => [day, {all: 0}]));
+  for (const item of app.data.summary.cube) {
+    if (item.role === "main" && item.machine === row.machine && item.tool === row.tool && lost.has(item.day)) {
+      lost.get(item.day).all += item.unpriced_calls || 0;
+    }
+  }
+  // One of the two parts has calls and no price. It is the one without a cost when the other has one. With no
+  // cost on either, the data does not say which part has the calls.
+  const partUnknown = (name) => row.other_share === null && name !== "none_cost" && !row[name]
+    && row.unpriced_calls > 0;
+  const partCost = (name) => !partUnknown(name) ? money(row[name])
+    : row.default_cost + row.other_cost > 0 ? NO_PRICE : NONE;
+  return div("card",
+    div("head", el("h3", {}, row.machine + ", " + row.tool), span("muted", cost(row) + " in main sessions")),
+    el("p", {}, "Default: ", el("strong", {}, pair(row.defined.model, row.defined.effort)),
+      span("muted", " since " + clock(row.defined.since) + (recent && row.none_cost > 0
+        ? ". Days before that have no verdict." : ""))),
+    !known && el("p", {}, "Cost not known, so no verdict: " + plural(row.unpriced_calls, "call")
+      + " without a price. Calls by model: " + unpriced + "."),
+    known && strip(series.map((item) => ({value: row[item.key], color: item.color, title: item.label + " "
+      + money(row[item.key])}))),
+    known && div("figures", series.map((item) => el("div", {},
+      el("b", {}, partCost(item.key)),
+      span("key", el("i", {class: "swatch", style: {background: item.color}}),
+        percent(row.cost && !partUnknown(item.key) ? row[item.key] / row.cost : null) + " " + item.label)))),
+    known && row.unpriced_calls > 0 && note("Not counted, calls without a price: " + unpriced + "."),
+    others.length > 0 && el("p", {class: "note"}, "Other models: " + others.slice(0, 4).join(", ")
+      + (others.length > 4 ? ", and more" : "")),
+    row.by_effort.length > 0 && el("p", {class: "note"}, "Effort: "
+      + row.by_effort.slice(0, 5).map((item) => (item.effort || "none given") + " " + shareText(item)).join(", ")),
+    known && days.length > 1 && dayChart({
+      title: "Main-session cost per day against the default model, " + row.machine + ", " + row.tool,
+      days, values: new Map(row.by_day.map((item) => [item.day, item])), series, height: 70, scale,
+      unpriced: lost, focus: "main:" + row.machine + ":" + row.tool}));
+}
+
+function renderRouting(data) {
+  const {main, agents, definitions} = data.routing;
+  const sums = agentVerdicts(agents);
+  const days = rangeDays();
+  const defined = main.filter((row) => row.defined || row.default_cost + row.other_cost > 0);
+  const unknown = main.filter((row) => !defined.includes(row));
+  const highest = Math.max(...defined.flatMap((row) => row.by_day.map((day) => day.cost)), 0);
+  const mismatches = (row) => row.model.mismatch + row.effort.mismatch;
+  const sorted = [...agents].sort((a, b) => b.mismatch_cost - a.mismatch_cost || mismatches(b) - mismatches(a)
+    || b.cost - a.cost);
+  const verdictless = (row) => row.model.none === row.runs && row.effort.none === row.runs;
+  const [checked, unchecked] = [sorted.filter((row) => !verdictless(row)), sorted.filter(verdictless)];
+  const agentTable = (id, rows, more) => table(id, agentColumns, rows, Object.assign({alert: (row) =>
+    mismatches(row) > 0, by: rows.some((row) => row.mismatch_cost > 0) ? "Mismatch cost" : "Cost"}, more));
+  const wrongCost = sums.model.mismatch && !sums.mismatchCost ? "cost not known" : money(sums.mismatchCost);
+  const inForce = definitions.filter((row) => row.in_force);
+  const {machine, tool} = data.meta;
+  const undefinable = tool && !DEFINITION_TOOLS.includes(tool);
+  const perMachine = new Map();
+  for (const row of data.health.definitions.filter((item) => !tool || item.tool === tool)) {
+    perMachine.set(row.machine, (perMachine.get(row.machine) || 0) + row.count);
+  }
+  const without = [...perMachine].filter(([name, number]) => !number && (!machine || name === machine));
+  return [
+    undefinable && note(el("strong", {}, tool),
+      " has no definition files, so there is nothing to check for this tool."),
+    !undefinable && without.map(([name]) => note(el("strong", {}, name), " has no " + (tool ? tool + " " : "")
+      + "definitions, so nothing there can be checked.")),
+    card("Main sessions: how often the default model was left",
+      note(
+        "Another model is not an error: a hard task can deserve a larger model. "
+          + "This shows how much of the cost that is."),
+      defined.length > 0 && el("div", {class: "grid"}, defined.map((row) =>
+        mainCard(row.defined ? row : Object.assign({}, row, {defined: {model: "none now", since: null}}), days,
+          highest))),
+      unknown.length > 0 && note("No default model known, so no verdict: "
+        + unknown.map((row) => row.machine + ", " + row.tool + " (" + cost(row)
+          + (hasPrice(row) ? "" : ", " + plural(row.calls, "call")) + ")").join("; ") + "."),
+      !main.length && empty("No main-session calls in this range.")),
+    card("Agent types: what is defined and what ran",
+      note(["model", "effort"].map((part) => (part === "model" ? "Model: " : "Effort: ")
+        + [count(sums[part].match) + " as defined", count(sums[part].override) + " by request of the spawn call",
+          count(sums[part].mismatch) + " mismatched" + (part === "model" ? " (" + wrongCost + ")" : ""),
+          count(sums[part].none) + " without a verdict"].join(", ") + ". ").join("")
+        + "A mismatch ran on something that neither the definition nor the spawn call asked for."),
+      agentTable("routing-agents", checked, {none: agents.length ? "No agent run in this range could be checked."
+        : "No agent runs in this range."}),
+      unchecked.length > 0 && fold("table:unchecked", plural(unchecked.length, "agent type") + " without a verdict: "
+        + plural(unchecked.reduce((sum, row) => sum + row.runs, 0), "run") + ", "
+        + cost(groupCost(unchecked.map((row) => Object.assign({}, row, {all: true})), "all")[0]),
+        agentTable("routing-unchecked", unchecked, {name: "Agent types without a verdict"}))),
+    card("", fold("table:definitions", el("h3", {}, "Definitions in force (" + count(inForce.length) + ")"),
+      note("Work from before the oldest known definition has no verdict, as nobody can tell what was defined then."),
+      table("definitions", [
+        cutColumn("Name", (row) => row.scope === "default" ? "default for main sessions" : row.name, {width: "22%"}),
+        text("Machine", (row) => row.machine, {fixed: true}), text("Tool", (row) => row.tool, {fixed: true}),
+        text("Model", (row) => row.model || "not set", {fixed: true}),
+        text("Effort", (row) => row.effort || "not set", {fixed: true}),
+        text("In force since", (row) => row.since, {fixed: true, cell: (row) => clock(row.since)}),
+        inForce.some((row) => previousDefinition(row, definitions)) && cutColumn("Before that",
+          (row) => previousDefinition(row, definitions) || "no older one known", {width: "24%"}),
+      ].filter(Boolean), inForce, {name: "Definitions in force", by: "In force since",
+        none: "No definitions known."}))),
+  ];
+}
+
+/** The number of runs. A model that led no run shows in how many runs it had calls. */
+const runsColumn = () => num("Runs", (row) => row.runs, count, {cell: (row) => [
+  row.runs || !row.used_in ? count(row.runs) : el("span", {title: "It led no run"}, "in " + plural(row.used_in, "run")),
+  row.mixed > 0 && el("div", {class: "muted", title: plural(row.mixed, "run") + " used more than one model"},
+    count(row.mixed) + " mixed")]});
+
+const agentColumns = [
+  cutColumn("Agent type", (row) => row.agent_type || "no type", {width: "14%"}),
+  text("Machine and tool", (row) => row.machine + ", " + row.tool),
+  text("Defined", (row) => row.defined && pair(row.defined.model, row.defined.effort), {fixed: true,
+    cell: (row) => row.defined ? el("span", {title: "since " + clock(row.defined.since) + "\n"
+      + (row.defined.path || "")}, pair(row.defined.model, row.defined.effort)) : span("muted", "not defined")}),
+  cutColumn("Ran as", (row) => row.actual.map((item) => pair(item.model, item.effort) + (item.runs || !item.used_in
+    ? " \u00d7" + item.runs : " in " + plural(item.used_in, "run"))).join(", "), {width: "24%"}),
+  runsColumn(), costColumn(),
+  text("Model", (row) => row.model.mismatch, {cell: (row) => verdicts(row.model)}),
+  text("Effort", (row) => row.effort.mismatch, {cell: (row) => verdicts(row.effort)}),
+  num("Mismatch cost", (row) => row.mismatch_cost, money, {hint: "Cost of the runs on a wrong model",
+    cell: (row) => row.mismatch_cost > 0 ? el("strong", {}, money(row.mismatch_cost))
+      : row.model.mismatch > 0 && row.unpriced_calls > 0 ? NO_PRICE : ""}),
+];
+
+/** The model and effort of the definition before ``row``, or null when no older one is known. */
+function previousDefinition(row, all) {
+  const before = all.find((old) => old !== row && old.machine === row.machine && old.tool === row.tool
+    && old.id === row.id
+    && old.since < row.since);
+  return before ? pair(before.model || "model not set", before.effort) : null;
+}
+
+/* ----- waste ----- */
+
+const CAUSES = {compaction: "After a compaction", model_change: "Model changed", idle_over_1h: "Idle over 1 hour",
+  idle_over_5m: "Idle over 5 minutes", other: "Other"};
+
+function rebuildTotals(data) {
+  const causes = data.efficiency.rebuilds.causes;
+  const [worst] = [...causes].sort((a, b) => b.extra_cost - a.extra_cost);
+  const sum = (name) => causes.reduce((all, row) => all + (row[name] || 0), 0);
+  return {extra: sum("extra_cost"), events: sum("events"), unpriced: sum("unpriced"),
+    worst: worst && worst.extra_cost > 0 ? worst : null};
+}
+
+/** The extra cost of some rebuilds. A rebuild whose call has no price is not in the sum, and that is not zero. */
+function rebuildCost(events, extra, unpriced) {
+  if (!unpriced) return money(extra);
+  return unpriced >= events ? NO_PRICE : money(extra) + " +?";
+}
+
+function rebuildCell(row) {
+  const known = rebuildCost(row.events, row.extra_cost, row.unpriced);
+  return !known.endsWith("+?") ? known
+    : el("span", {title: plural(row.unpriced, "rebuild") + " without a price not counted"}, known);
+}
+
+function turnBadges(turn) {
+  const names = {workflow_keyword: "workflow keyword", ultra_effort: "ultra effort"};
+  const number = /(\d+)\/?$/.exec(turn.pr || "");
+  const pr = turn.pr && pullRequest(turn.pr, number ? Number(number[1]) : null, "PR ");
+  return div("badges", turn.flags.map((flag) => badge(names[flag] || flag)),
+    turn.interrupted && badge("interrupted", "warn"),
+    turn.tool_errors > 0 && badge(plural(turn.tool_errors, "tool error"), "warn"),
+    turn.api_errors > 0 && badge(plural(turn.api_errors, "API error"), "warn"),
+    turn.denials > 0 && badge(count(turn.denials) + " denied", "warn"),
+    turn.compactions > 0 && badge(plural(turn.compactions, "compaction")),
+    turn.maybe_corrected && badge("maybe corrected", "", "The next prompt starts like a correction"),
+    pr && span("badge", pr));
+}
+
+function renderWaste(data) {
+  const {rebuilds, cache, context, first_request: first} = data.efficiency;
+  const sums = rebuildTotals(data);
+  const turns = data.turns;
+  return [
+    el("div", {class: "grid", style: {"--min": "330px"}},
+      card("Extra cost of cache rebuilds: " + rebuildCost(sums.events, sums.extra, sums.unpriced),
+        ranked(rebuilds.causes.map((row) => ({label: CAUSES[row.cause] || row.cause, value: row.extra_cost,
+          text: rebuildCell(row), sub: plural(row.events, "time"),
+          under: row.events > 0 && tokens(row.tokens) + " tokens"}))),
+        note("A rebuild sends context again that the cache had lost. Extra is its cost above the cache read price."
+          + (sums.unpriced ? " A rebuild by a model without a price is counted, but its cost is not known." : ""))),
+      card("Cost by context size of the call",
+        ranked(context.buckets.map((row) => ({label: row.key + " tokens", value: row.cost, text: costCell(row),
+          sub: shareText(row)}))),
+        note("Average context: " + (context.ctx_avg.map((row) => row.tool + " "
+          + (row.role === "main" ? "main" : "agents") + " "
+          + tokens(row.ctx_avg)).join(", ") || NONE) + ".")),
+      card("Cache hit rate: " + percent(cache.overall),
+        ranked([...cache.by_tool.map((row) => [row, row.key]),
+          ...cache.by_role.map((row) => [row, ROLES[row.key] || row.key])]
+          .map(([row, label]) => ({label, value: row.cache_hit, text: percent(row.cache_hit)})), 1),
+        note(first.runs ? "First request of an agent run: median " + tokens(first.median) + " tokens, 90th percentile "
+          + tokens(first.p90) + ", over " + plural(first.runs, "run") + "." : "No agent runs in this range."))),
+    card("Most expensive turns", div("head", roleLegend()), turnTable(turns)),
+    card("Largest cache rebuilds", table("rebuilds", [
+      text("Time", (row) => row.ts, {fixed: true, cell: (row) => clock(row.ts)}),
+      cutColumn("Session", (row) => row.title || "untitled", {width: "36%"}),
+      text("Machine", (row) => row.machine, {fixed: true}), text("Model", (row) => row.model, {fixed: true}),
+      text("Cause", (row) => CAUSES[row.cause] || row.cause, {fixed: true}),
+        num("Tokens sent again", (row) => row.tokens, tokens),
+      num("Extra cost", (row) => row.extra_cost, (value) => value === null ? "no price" : money(value)),
+    ], rebuilds.largest, {limit: 5, by: "Extra cost", none: "No cache rebuilds in this range."})),
+  ];
+}
+
+function turnTable(turns) {
+  return table("turns", [
+    text("Time", (row) => row.ts, {fixed: true, cell: (row) => clock(row.ts)}),
+    {label: "Session and prompt", width: "38%", value: (row) => row.title, cell: (row) => [
+      cut(row.title || row.project || "untitled", (row.title || "untitled") + "\nsession " + row.session),
+      cut([row.command, row.text].filter(Boolean).join(" ") || "prompt text not stored", null, row.session)]},
+    text("Machine", (row) => row.machine, {optional: true, fixed: true}),
+    text("Led by", (row) => pair(row.lead_model, row.lead_effort), {fixed: true,
+      cell: (row) => [div("", row.lead_model || NONE), div("muted", row.lead_effort || "")]}),
+    splitColumn(turns.rows), num("Agents", (row) => row.agents), num("Duration", (row) => row.duration_s, duration),
+    {label: "Signals", width: "18%", value: (row) => Number(row.interrupted) + row.tool_errors + row.api_errors,
+      cell: turnBadges},
+  ], turns.rows, {total: turns.stats.turns, none: "No turns in this range."});
+}
+
+/* ----- tasks and sessions ----- */
+
+const modelList = (models) => models.map((item) => item && item.model !== undefined ? item.model
+  : item).map((name) => name || "unknown").join(", ");
+
+const taskName = (row) => [row.folder || "no folder", row.branch, row.machine].filter(Boolean).join(", ");
+
+function renderTasks(data) {
+  const {rows, tasks} = data.tasks;
+  const errors = (row) => row.tool_errors + row.api_errors;
+  return [card("", div("head", note(
+    "A task is the sessions of one machine that share a folder and a git branch. Open a row for its sessions."),
+    roleLegend()),
+    table("tasks", [
+      {label: "Folder and branch", width: "34%", value: (row) => row.folder, cell: (row) => [
+        cut(row.folder || "no folder", row.cwd || "The sessions of " + row.tools.join(", ") + " do not name a folder"),
+        cut(row.branch || (row.folder ? "main branch or none" : row.tools.join(", ")))]},
+      text("Machine", (row) => row.machine, {fixed: true}), num("Sessions", (row) => row.sessions),
+        num("Turns", (row) => row.turns),
+      splitColumn(rows), cutColumn("Models", (row) => modelList(row.models), {width: "20%"}),
+      text("Last activity", (row) => row.last_ts, {fixed: true, cell: (row) => clock(row.last_ts)}),
+      {label: "Pull requests", width: "130px", value: (row) => row.prs.length,
+        cell: (row) => div("badges", row.prs.slice(0, 4).map((pr) => pullRequest(pr.url, pr.number)), row.prs.length > 4
+          && span("muted", "+" + (row.prs.length - 4)))},
+      num("Interrupted", (row) => row.interrupted), num("Errors", errors, count, {hint: "Tool errors and API errors"}),
+    ], rows, {name: "Tasks", total: tasks, key: (row) => [row.machine, row.cwd, row.branch].join("\n"),
+      none: "No tasks in this range.", detailName: (row) => "Sessions of " + taskName(row),
+      detail: (row) => table("task:" + [row.machine, row.cwd, row.branch].join("\n"), [
+        cutColumn("Top sessions", (session) => session.title || "untitled", {width: "50%",
+          cell: (session) => cut(session.title || "untitled", (session.title || "untitled") + "\nsession "
+            + session.id, session.id)}),
+        text("Tool", (session) => session.tool, {fixed: true}), num("Turns", (session) => session.turns),
+        costColumn(),
+        text("Last activity", (session) => session.last_ts, {fixed: true, cell: (session) => clock(session.last_ts)}),
+      ], row.top_sessions, {name: "Top sessions of " + taskName(row)})}))];
+}
+
+function renderSessions(data) {
+  const {rows, total} = data.sessions;
+  return [card("", div("head", note("Only the calls inside the range count. ", el("code", {}, "agentledger session ID"),
+    " shows one session turn by turn. The id is under the title; its first part is enough."), roleLegend()),
+    table("sessions", [
+      {label: "Session", width: "34%", value: (row) => row.title, cell: (row) => [
+        cut(row.title || "untitled", (row.title || "untitled") + "\nsession " + row.id),
+          cut(row.project || "no folder", null, row.id)]},
+      text("Machine", (row) => row.machine, {fixed: true}), text("Tool", (row) => row.tool, {fixed: true}),
+      num("Turns", (row) => row.turns), num("Calls", (row) => row.calls, count, {optional: true}), splitColumn(rows),
+      cutColumn("Models", (row) => modelList(row.models), {width: "20%"}), num("Agents", (row) => row.agents),
+      num("Cache hit", (row) => row.cache_hit, percent), num("Largest context", (row) => row.ctx_max, tokens),
+      num("Compactions", (row) => row.compactions, count, {optional: true}),
+      text("Last activity", (row) => row.last_ts, {fixed: true, cell: (row) => clock(row.last_ts)}),
+    ], rows, {name: "Sessions", total, none: "No sessions in this range."}))];
+}
+
+/* ----- models, agents, features ----- */
+
+function shareCell(row, top, color) {
+  return el("div", {title: percent(row.share)}, percent(row.share),
+    el("div", {class: "meter" + (row.share > 0 ? "" : " zero"),
+      style: {width: (row.share || 0) / (top || 1) * 100 + "%", height: "4px", "margin-top": "4px", background: color
+        || "var(--other)"}}));
+}
+
+function renderModels(data) {
+  const {rows, leads} = data.models;
+  const top = Math.max(...rows.map((row) => row.share || 0), 0);
+  return [
+    card("Cost by model, effort and role", table("models", [
+      cutColumn("Model", (row) => row.model || "unknown", {width: "20%"}),
+        text("Effort", (row) => row.effort, {fixed: true}),
+      text("Role", (row) => row.role === "main" ? "main" : "agents", {fixed: true}),
+        text("Tool", (row) => row.tool, {fixed: true}),
+      num("Calls", (row) => row.calls), costColumn(),
+      num("Share", (row) => row.share, percent, {width: "90px", cell: (row) => shareCell(row, top,
+        colorOf("model", row.model))}),
+      num("Context per call", (row) => row.ctx_avg, tokens),
+        num("Output per call", (row) => row.out_avg, tokens, {optional: true}),
+      num("Cache hit", (row) => row.cache_hit, percent),
+      num("Thinking", (row) => row.think_share, percent, {optional: true, hint: "Share of the output tokens"}),
+      num("Sessions and agents", (row) => row.threads, count, {optional: true}),
+      num("Not as requested", (row) => row.req_other, count,
+        {hint: "Calls that asked for another model than the one that answered"}),
+    ], rows)),
+    card("Turns by the model and effort that led them", table("leads", [
+      cutColumn("Model", (row) => row.model || "unknown", {width: "20%"}),
+        text("Effort", (row) => row.effort, {fixed: true}),
+      text("Tool", (row) => row.tool, {fixed: true}), num("Turns", (row) => row.turns), costColumn({optional: true}),
+      averageColumn("Median cost", (row) => row.cost_median, (row) => row),
+      averageColumn("90th percentile", (row) => row.cost_p90, (row) => row),
+      num("Median duration", (row) => row.duration_median_s, duration),
+      num("Interrupted", (row) => row.interrupted_pct, percent),
+        num("Tool errors", (row) => row.tool_error_pct, percent),
+      num("Maybe corrected", (row) => row.maybe_corrected_pct, percent), num("With a PR", (row) => row.pr_turns),
+    ], leads, {none: "No turns in this range."}),
+    note("These columns are signals, not quality scores, and harder work usually goes to the larger model.")),
+  ];
+}
+
+/** The other models of an agent run that used more than its lead model. */
+const alsoRan = (run) => [...new Set((run.models || []).map((item) => item.model))]
+  .filter((name) => name && name !== run.model).join(", ");
+
+function renderAgents(data) {
+  const {types, runs, mismatch, workflows, total} = data.agents;
+  return [
+    card("Agent types", table("types", [
+      cutColumn("Type", (row) => row.agent_type || "no type", {width: "16%"}),
+        text("Tool", (row) => row.tool, {fixed: true}),
+      text("Model", (row) => row.model, {fixed: true}), text("Effort", (row) => row.effort, {fixed: true}),
+        runsColumn(),
+      costColumn(), averageColumn("Cost per run", (row) => row.cost_avg, (row) => row, "run"),
+      num("Calls per run", (row) => row.calls_avg), num("First request", (row) => row.first_ctx_avg, tokens),
+      num("Duration", (row) => row.duration_avg_s, duration),
+        num("In background", (row) => row.background, count, {optional: true}),
+      num("Failed", (row) => row.failed),
+    ], types, {none: "No agent runs in this range."})),
+    mismatch.length > 0 && card("Requested by the spawn call, but not what ran", table("requested", [
+      cutColumn("Type", (row) => row.agent_type || "no type", {width: "24%"}),
+        text("Tool", (row) => row.tool, {fixed: true}),
+      text("Requested", (row) => pair(row.req_model || "any model", row.req_effort)),
+        text("Ran as", (row) => pair(row.model, row.effort)),
+      runsColumn(), costColumn(),
+    ], mismatch)),
+    card("Most expensive agent runs", table("runs", [
+      text("Started", (row) => row.start_ts, {fixed: true, cell: (row) => clock(row.start_ts)}),
+      {label: "Task and session", width: "32%", value: (row) => row.label, cell: (row) => [cut(row.label || "no label"),
+        cut(row.title || "untitled", (row.title || "untitled") + "\nsession " + row.session, row.session)]},
+      cutColumn("Type", (row) => row.agent_type || "no type", {width: "12%"}),
+      text("Machine", (row) => row.machine, {fixed: true, optional: true}),
+      text("Ran as", (row) => pair(row.model, row.effort), {fixed: true, cell: (row) => [pair(row.model, row.effort),
+        row.mixed && div("muted", cut("also ran " + alsoRan(row)))]}), num("Calls", (row) => row.calls),
+        costColumn(),
+      num("First request", (row) => row.first_ctx, tokens), num("Duration", (row) => row.duration_s, duration),
+      text("Status", (row) => row.status, {cell: (row) => row.failed ? badge(row.status, "warn") : row.status || NONE}),
+    ], runs, {total, none: "No agent runs in this range."})),
+    card("Workflow runs", table("workflows", [
+      text("Started", (row) => row.start_ts, {fixed: true, cell: (row) => clock(row.start_ts)}),
+      cutColumn("Name", (row) => row.name || "unnamed", {width: "40%"}), text("Status", (row) => row.status),
+      num("Agents", (row) => row.agents), num("Calls", (row) => row.calls), costColumn(),
+        num("Duration", (row) => row.duration_s, duration),
+    ], workflows, {none: "No workflow runs in this range."})),
+  ];
+}
+
+function renderFeatures(data) {
+  const {flags, workflows, skills, commands, effort, fast, compactions, spawns, entries} = data.features;
+  const names = {workflow_keyword: "Workflow keyword", ultra_effort: "Ultra effort"};
+  const keyed = (label) => cutColumn(label, (row) => row.key, {width: "50%"});
+  return [
+    card("Keyword opt-in turns against other turns", table("flags", [
+      text("Opt-in", (row) => names[row.key] || row.key), num("Turns with it", (row) => row.turns),
+        costColumn(),
+      num("Share of cost", (row) => row.share, percent),
+      averageColumn("Cost per turn", (row) => row.cost_per_turn, (row) => row),
+      num("Turns without", (row) => row.without.turns),
+      averageColumn("Cost per turn without", (row) => row.without.cost_per_turn, (row) => row.without),
+    ], flags)),
+    el("div", {class: "grid"},
+      card("Skills", table("skills", [keyed("Skill"), num("Uses", (row) => row.uses), num("Calls", (row) => row.calls),
+        costColumn()], skills, {limit: 8, none: "No skills used."})),
+      card("Slash commands", table("commands", [keyed("Command"), num("Turns", (row) => row.turns),
+        costColumn()],
+        commands, {limit: 8, none: "No slash commands used."})),
+      card("Effort levels", table("effort", [text("Tool", (row) => row.tool),
+        text("Effort", (row) => row.effort || "none given"),
+        num("Calls", (row) => row.calls), costColumn(), num("Share", (row) => row.share, percent)],
+          effort, {limit: 8})),
+      card("Entry points", table("entries", [text("Tool", (row) => row.tool),
+        text("Started from", (row) => row.entry || "unknown"),
+        num("Sessions", (row) => row.sessions), num("Calls", (row) => row.calls), costColumn()],
+          entries, {limit: 8})),
+      card("Spawns", table("spawns", [text("Tool", (row) => row.tool), text("Kind", (row) => row.kind),
+        num("Count", (row) => row.count),
+        num("In background", (row) => row.background)], spawns, {limit: 8, none: "No agents or workflows started."})),
+      card("Other", facts(
+        ["Workflows", plural(workflows.runs, "run") + ", " + plural(workflows.agents, "agent") + ", "
+          + cost(workflows)],
+        ["Fast mode", fast.calls ? plural(fast.calls, "call") + ", " + cost(fast) : "not used"],
+        ["Compactions", compactions.length ? compactions.map((row) => count(row.count) + " "
+          + (row.trigger || "unknown trigger")
+          + (row.n_avg ? " at " + tokens(row.n_avg) + " tokens on average" : "")).join("; ") : "none"]))),
+  ];
+}
+
+/* ----- health ----- */
+
+function priceCommand(model) {
+  const safe = /^[A-Za-z0-9][\w.:/-]*$/.test(model || "") ? model : "PREFIX";
+  return el("code", {}, "agentledger prices set " + safe + " --input N --output N");
+}
+
+function renderHealth(data) {
+  const {machines, files, definitions, unpriced, mirrors, no_prompt: loose, stubs, cost_check: check,
+    store, no_time: untimed, unfinished_sync: unfinished} = data.health;
+  const unread = machines.flatMap((row) => (row.notes || []).map((line) => [row.name, line]));
+  const ratio = (row) => (row.n ? "median " + percent(row.median) + ", 10th to 90th percentile " + percent(row.p10)
+    + " to "
+    + percent(row.p90) + ", over " + plural(row.n, "session") : "no session to compare")
+    + (row.unpriced ? "; left out: " + plural(row.unpriced, "session") + " with calls without a price" : "");
+  const skipped = (row) => Object.values(row.skipped).reduce((sum, value) => sum + value, 0);
+  return [
+    note("This section covers the whole store, whatever the range and the filters are."),
+    card("Machines", table("machines", [
+      text("Machine", (row) => row.name, {fixed: true}), text("Read by", (row) => row.kind === "local" ? "local"
+        : "ssh " + (row.target || ""), {fixed: true}),
+      text("Last good sync", (row) => row.last_ok_at, {fixed: true, cell: (row) => row.last_ok_at
+        ? clock(row.last_ok_at) : "never"}),
+      text("Last try", (row) => row.last_try_at, {fixed: true, cell: (row) => clock(row.last_try_at)}),
+      text("Result", (row) => row.last_status, {cell: (row) => row.last_status === "ok" ? "ok" : row.last_status
+        || "never synced"}),
+      text("Python", (row) => row.py), text("Collector", (row) => row.collector),
+    ], machines, {alert: (row) => row.last_status !== "ok" && row.last_status !== null,
+      none: "No machine has synced yet: run agentledger sync"}),
+      unfinished && note("The last sync did not finish, so some costs and turns are missing. The next sync puts "
+        + "that right.")),
+    unread.length > 0 && card("Notes of the last sync", facts(...unread),
+      note("The figures do not have what an unread file or folder holds. A sync that reads every file tries again. "
+        + "One runs each day, or run ", el("code", {}, "agentledger sync --full"), ".")),
+    unpriced.length > 0 && card("Models without a price", table("unpriced", [
+      cutColumn("Model", (row) => row.model || "unknown", {width: "24%"}), num("Calls", (row) => row.calls),
+      num("Tokens", (row) => row.tokens, tokens), text("Set a price (USD per million tokens)", (row) => row.model,
+        {cell: (row) => priceCommand(row.model)}),
+    ], unpriced, {by: "Calls"})),
+    el("div", {class: "grid", style: {"--min": "440px"}},
+      card("Files", table("files", [text("Machine", (row) => row.machine), text("Tool", (row) => row.tool),
+        num("Files", (row) => row.files),
+        num("Lines", (row) => row.lines), num("Bad lines", (row) => row.bad_lines),
+        num("Skipped", skipped, count, {cell: (row) => skipped(row) ? el("span", {title: Object.entries(row.skipped)
+          .map(([reason, files_]) => reason + ": " + files_).join("\n")}, badge(count(skipped(row)), "warn")) : "0"})],
+      files, {none: "No files read yet."}),
+      files.some(skipped) && note("Skipped: " + files.filter(skipped).map((row) => row.machine + ", " + row.tool + ": "
+        + Object.entries(row.skipped).map(([reason, number]) => reason + " (" + number + ")").join(", ")).join("; "))),
+      card("Definitions known now", table("definition-counts",
+        [text("Machine", (row) => row.machine), text("Tool", (row) => row.tool),
+        num("Definitions", (row) => row.count)], definitions, {none: "No definitions known."})),
+      card("Checks", facts(
+        ["Calls with no prompt", count(loose.calls) + ", " + cost(loose)
+          + (isNumber(loose.share) ? " (" + percent(loose.share)
+            + (data.summary.totals.unpriced_calls ? " of known cost)" : " of all cost)") : "")],
+        ["Our cost against Claude Code's own record", ratio(check.session)],
+          ["The same, main thread only", ratio(check.main)],
+        ["Calls with no time, in no range", untimed ? count(untimed.calls) + ", " + cost(untimed) : NONE],
+        ["Threads known only by name", count(stubs)],
+        ["Mirror folders of an unknown machine", mirrors.length
+          ? mirrors.map((row) => row.name + " (" + plural(row.calls, "call") + ", "
+          + cost(row) + ")").join(", ") : "none"])),
+      card("Store", facts(...Object.entries(store.rows).map(([name, rows]) => [name.replace("_", " "), count(rows)]),
+        ["schema", store.schema || NONE], ["prices as of", store.prices_as_of || NONE]))),
+  ];
+}
+
+const SECTIONS = {
+  spend: ["Spend", renderSpend], routing: ["Routing check", renderRouting], waste: ["Waste", renderWaste],
+  tasks: ["Tasks", renderTasks], sessions: ["Sessions", renderSessions], models: ["Models and effort", renderModels],
+  agents: ["Agents and workflows", renderAgents], features: ["Features", renderFeatures],
+    health: ["Data health", renderHealth],
+};
+
+/* ---------- page ---------- */
+
+/** Render one section. An error in one section must not take the others away. */
+function fill(id) {
+  let content;
+  try {
+    content = SECTIONS[id][1](app.data);
+  } catch (error) {
+    console.error(error);
+    content = [empty("This section could not be shown: " + error.message)];
+  }
+  byId(id).lastElementChild.replaceChildren(...content.flat(Infinity).filter(Boolean));
+  fitDayLabels(byId(id));
+}
+
+function build() {
+  byId("main").replaceChildren(el("div", {id: "top"}), ...Object.entries(SECTIONS).map(([id, [title]]) =>
+    el("section", {id, "aria-labelledby": id + "-title"}, el("h2", {id: id + "-title"}, title), div("body"))));
+  byId("menu").replaceChildren(...Object.entries(SECTIONS).map(([id, [title]]) => el("a", {href: "#" + id}, title)));
+  byId("ranges").replaceChildren(...RANGES.map(([days, label]) =>
+    el("button", {type: "button", "data-days": days, onclick: () => choose({days})}, label)));
+  byId("machine").addEventListener("change", (event) => choose({machine: event.target.value || null}));
+  byId("tool").addEventListener("change", (event) => choose({tool: event.target.value || null}));
+  byId("sync").addEventListener("click", () => requestSync(0));
+  for (const node of document.querySelectorAll(".live")) node.hidden = !LIVE;
+  byId("state").classList.toggle("sr", LIVE); // the header must not change its height while data loads
+  new ResizeObserver(measureHeader).observe(byId("header"));
+}
+
+/** The part of the window that the header covers. In a narrow window it scrolls away with the page. */
+const headHeight = () => getComputedStyle(byId("header")).position === "sticky" ? byId("header").offsetHeight : 0;
+
+/** Anchors must stop below the sticky header, whose height changes with the width. */
+function measureHeader() {
+  document.documentElement.style.setProperty("--head", headHeight() + "px");
+}
+
+/** Render all sections and keep what the reader sees in its place. */
+function render() {
+  const data = app.data;
+  if (!data) return;
+  const head = headHeight();
+  const anchor = window.scrollY > 0 && [...document.querySelectorAll("section, .card")].reverse()
+    .find((node) => node.getClientRects().length && node.getBoundingClientRect().top <= head + 40);
+  const section = anchor && anchor.closest("section");
+  const place = section && {id: section.id, index: [...section.querySelectorAll(".card")].indexOf(anchor),
+    top: anchor.getBoundingClientRect().top};
+  const isEmpty = !data.summary.totals.calls && !data.summary.totals.turns;
+  hideTip();
+  keepFocus(() => {
+    assignModelColors([...data.summary.by_model].sort((a, b) => b.cost - a.cost || b.calls - a.calls)
+      .map((row) => row.key));
+    const first = !data.health.machines.length && !data.health.store.rows.calls;
+    byId("top").replaceChildren(!isEmpty ? glance(data) : card(first ? "No machine has synced yet: run agentledger sync"
+      : "No data in this range", note(first
+        ? "The first sync reads all transcripts on this machine and can take a few minutes."
+      : "Choose a longer range or clear the filters. Data health below shows what the store has.")));
+    for (const id of Object.keys(SECTIONS)) {
+      byId(id).hidden = isEmpty && id !== "health";
+      byId("menu").querySelector('[href="#' + id + '"]').hidden = byId(id).hidden;
+      if (!byId(id).hidden) fill(id);
+    }
+  });
+  if (place) {
+    const again = place.index < 0 ? byId(place.id) : byId(place.id).querySelectorAll(".card")[place.index];
+    if (again) window.scrollBy({top: again.getBoundingClientRect().top - place.top, behavior: "instant"});
+  }
+  renderHeader();
+}
+
+function options(select, all, values, chosen) {
+  const wanted = [["", all], ...values.map((value) => [value, value])];
+  if (chosen && !values.includes(chosen)) wanted.push([chosen, chosen]);
+  const same = select.options.length === wanted.length && wanted.every(([value],
+    index) => select.options[index].value === value);
+  if (!same) select.replaceChildren(...wanted.map(([value, label]) => el("option", {value}, label)));
+  select.value = chosen || "";
+}
+
+function machineChip(row, drift) {
+  const failed = row.last_status !== null && row.last_status !== "ok";
+  const seconds = row.age_s === null ? null : row.age_s + drift;
+  const when = seconds === null ? "never synced" : LIVE ? age(seconds) : "from " + clock(row.last_ok_at);
+  const unread = (row.notes || []).length;
+  const hint = (failed ? "Last sync failed at " + clock(row.last_try_at) + ": " + row.last_status + "\nData from "
+    + clock(row.last_ok_at)
+    : "Last sync " + clock(row.last_ok_at) + ": " + (row.last_status || "never"))
+    + (unread ? "\nNotes of the last sync:\n" + row.notes.join("\n") : "");
+  const look = failed ? " failed" : unread || seconds === null || seconds > OLD_DATA_S ? " old" : "";
+  return el("a", {href: "#health", class: "chip" + look, title: hint, "data-focus": "chip:" + row.name},
+    el("b", {}, row.name), failed ? "sync failed, data " + when : when, unread > 0 && ", see notes");
+}
+
+function renderHeader() {
+  const {data, want, sync} = app;
+  const running = Boolean(sync && sync.running);
+  for (const button of byId("ranges").children) {
+    button.setAttribute("aria-pressed", String(Number(button.dataset.days) === want.days));
+  }
+  if (data) {
+    options(byId("machine"), "All machines", data.meta.machines_available, want.machine);
+    options(byId("tool"), "All tools", data.meta.tools_available, want.tool);
+    const drift = LIVE ? Math.max(0, Date.now() / 1000 - data.meta.generated_at) : 0;
+    keepFocus(() => byId("chips").replaceChildren(...data.health.machines.map((row) => machineChip(row, drift))));
+    byId("footer").replaceChildren("agentledger " + data.meta.version + ". Times: " + data.meta.tz + ".");
+  }
+  const button = byId("sync");
+  button.disabled = running || Boolean(sync && sync.sync_off);
+  button.textContent = running ? (sync.scope === "all" ? "Syncing\u2026" : "Reading local\u2026")
+    : sync && sync.sync_off ? "Demo data" : "Sync now";
+  button.title = sync && sync.sync_off ? "This store holds invented data and is never synced"
+    : "Read new data from all machines";
+  byId("state").textContent = stateText();
+  const problem = app.error || syncProblem(sync);
+  byId("notice").hidden = !problem;
+  if (byId("notice").textContent !== (problem || "")) byId("notice").textContent = problem || "";
+  byId("main").classList.toggle("busy", app.loading);
+  byId("header").classList.toggle("busy", app.loading);
+  byId("main").setAttribute("aria-busy", String(app.loading));
+  measureHeader();
+}
+
+function stateText() {
+  const {data, want, loading} = app;
+  if (loading) return "Loading " + (want.days === 1 ? "today" : want.days + " days") + "\u2026";
+  if (!data || LIVE) return "";
+  const {days, start, end} = data.meta;
+  const filters = [data.meta.machine, data.meta.tool].filter(Boolean).join(", ");
+  return "Snapshot made " + clock(end) + ": " + (days === 1 ? "today" : days + " days, from "
+    + dateText(new Date(start * 1000)))
+    + (filters ? ", " + filters : "");
+}
+
+function syncProblem(sync) {
+  if (!sync || sync.running) return null;
+  if (sync.error) return "The last sync failed: " + sync.error;
+  const busy = sync.results.find((row) => !row.ok && row.status.startsWith("busy"));
+  return busy ? "The last sync did not run: " + busy.status : null;
+}
+
+/* ---------- server ---------- */
+
+async function api(path, settings) {
+  const response = await fetch(path, settings);
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(answer.error || "status " + response.status),
+    {status: response.status});
+  return answer;
+}
+
+function choose(change) {
+  Object.assign(app.want, change);
+  writeAddress(true);
+  load(false);
+}
+
+/* ---------- address: the filters and the chart switch, in live mode only ---------- */
+
+/** Take the choices from the address. A value that the page does not know becomes the default. */
+function readAddress() {
+  const given = new URLSearchParams(location.search);
+  const days = /^[0-9]{1,4}$/.test(given.get("days") || "") ? Number(given.get("days")) : 0;
+  const {meta, health} = app.data || {};
+  const known = (value, names) => value && (!meta || names().includes(value)) ? value : null;
+  app.want = {days: days >= 1 && days <= MAX_DAYS ? days : DEFAULT_DAYS,
+    machine: known(given.get("machine"), () => [...meta.machines_available, ...health.machines.map((row) => row.name)]),
+    tool: known(given.get("tool"), () => meta.tools_available)};
+  ui.stack = STACKS.some(([key]) => key === given.get("by")) ? given.get("by") : STACKS[0][0];
+  writeAddress(false);
+}
+
+/** Put the choices that are not the default in the address. With ``push``, the back button returns from them. */
+function writeAddress(push) {
+  const {days, machine, tool} = app.want;
+  const query = new URLSearchParams(Object.entries({days: days !== DEFAULT_DAYS && days, machine, tool,
+    by: ui.stack !== STACKS[0][0] && ui.stack}).filter(([, value]) => value)).toString();
+  const search = query && "?" + query;
+  if (search !== location.search) {
+    history[push ? "pushState" : "replaceState"](null, "", location.pathname + search + location.hash);
+  }
+}
+
+/** True when the data is for the wanted range, machine and tool. */
+const hasWanted = () => Boolean(app.data) && ["days", "machine", "tool"].every((name) =>
+  (app.want[name] || null) === (app.data.meta[name] || null));
+
+/** The back or the forward button, or a section link. */
+function addressChanged() {
+  const stack = ui.stack;
+  readAddress();
+  if (app.data && ui.stack !== stack) fill("spend");
+  if (app.loading || !hasWanted()) load(false);
+}
+
+/** Load the data for the wanted filters. ``quiet``: a refresh that the reader did not ask for. */
+async function load(quiet) {
+  if (quiet && app.loading) return;
+  const seq = app.seq += 1; // an answer to an older request is dropped
+  if (app.abort) app.abort.abort();
+  app.abort = new AbortController();
+  app.loading = !quiet;
+  if (!quiet) renderHeader();
+  const query = new URLSearchParams({days: app.want.days});
+  if (app.want.machine) query.set("machine", app.want.machine);
+  if (app.want.tool) query.set("tool", app.want.tool);
+  try {
+    const answer = await api("/api/dashboard?" + query, {signal: app.abort.signal});
+    if (seq !== app.seq) return;
+    Object.assign(app, {data: answer, error: null, loading: false, loadedAt: Date.now()});
+    render();
+  } catch (error) {
+    if (seq !== app.seq) return;
+    if (error.status === 400 && (app.want.machine || app.want.tool)) { // the store does not know one of them
+      Object.assign(app.want, {machine: null, tool: null});
+      writeAddress(false);
+      load(quiet);
+      return;
+    }
+    if (error.status === 503) {
+      app.error = "The store is busy. Trying again.";
+      setTimeout(() => { if (seq === app.seq) { app.loading = false; load(quiet); } }, BUSY_RETRY_MS);
+    } else {
+      app.error = (error.status ? "The data could not be loaded: " + error.message : "The server does not answer.")
+        + (app.data ? " The page shows data from " + clock(app.data.meta.generated_at) + "." : "");
+      app.loading = false;
+      if (app.data) {
+        app.want = {days: app.data.meta.days, machine: app.data.meta.machine, tool: app.data.meta.tool};
+        writeAddress(false);
+      }
+    }
+    renderHeader();
+  }
+}
+
+/** Take a new sync status. Reload the data when a sync ended after the data was made. */
+function applyStatus(status) {
+  app.sync = status;
+  if (status.running) {
+    poll();
+  } else {
+    if (app.repeatAll !== null) {
+      const maxAge = app.repeatAll;
+      app.repeatAll = null;
+      requestSync(maxAge);
+    }
+    if (status.finished_at && app.data && status.finished_at > app.data.meta.generated_at) load(true);
+  }
+  renderHeader();
+}
+
+async function poll() {
+  if (app.polling) return;
+  app.polling = true;
+  await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  app.polling = false;
+  refreshStatus();
+}
+
+async function refreshStatus() {
+  try {
+    applyStatus(await api("/api/status"));
+  } catch (error) {
+    app.sync = null;
+    if (!error.status) app.error = "The server does not answer.";
+    renderHeader();
+  }
+}
+
+/** Ask for a sync of all machines. When the timer's local sync is running, ask once more after it. */
+async function requestSync(maxAge) {
+  try {
+    const status = await api("/api/sync", {method: "POST", body: JSON.stringify({max_age_s: maxAge}),
+      headers: {"Content-Type": "application/json", "X-Agentledger": "1"}});
+    if (status.running && status.scope === "local") app.repeatAll = maxAge;
+    applyStatus(status);
+  } catch (error) {
+    app.error = "The sync could not start: " + (error.status ? error.message : "the server does not answer") + ".";
+    renderHeader();
+  }
+}
+
+/** Every minute, and when the tab comes back: new data, by GET requests only. */
+async function tick() {
+  if (document.hidden || Date.now() - app.loadedAt < REFRESH_MS - 1000) return;
+  app.loadedAt = Date.now();
+  await refreshStatus();
+  if (!(app.sync && app.sync.running)) load(true);
+}
+
+/** A sync can make a password manager ask, so it waits until the person looks at the page. */
+function whenSeen(action) {
+  if (!document.hidden && !document.prerendering) { action(); return; }
+  const look = () => {
+    if (document.hidden || document.prerendering) return;
+    document.removeEventListener("visibilitychange", look);
+    document.removeEventListener("prerenderingchange", look);
+    action();
+  };
+  document.addEventListener("visibilitychange", look);
+  document.addEventListener("prerenderingchange", look);
+}
+
+function start() {
+  build();
+  if (LIVE) readAddress();
+  if (app.data) {
+    if (!LIVE) app.want.days = app.data.meta.days;
+    app.loadedAt = Date.now();
+    render();
+  }
+  let width = window.innerWidth;
+  let timer = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (window.innerWidth !== width) { width = window.innerWidth; render(); } }, 150);
+  });
+  window.addEventListener("scroll", hideTip, {passive: true});
+  if (!LIVE) return;
+  window.addEventListener("popstate", addressChanged);
+  if (!hasWanted()) load(false);
+  if (embedded.auto_sync === false) refreshStatus();
+  else whenSeen(() => requestSync(LOAD_SYNC_AGE_S));
+  setInterval(tick, REFRESH_MS);
+  document.addEventListener("visibilitychange", tick);
+}
+
+start();
+</script>
+</body>
+</html>
