@@ -1490,7 +1490,8 @@ def _rebuilds(scope: _Scope) -> Row:
         rated AS (SELECT tool, id, in_tok * (p_in - p_cr) + cw_tok * (p_cw - p_cr) + cw1h_tok * (p_cw1h - p_cr)
                          AS extra_cost
                   FROM (""" + _RATED_CALLS + """) WHERE miss >= :min AND miss * 2 >= ctx)
-        SELECT b.tool, b.id, b.ts, b.model, b.machine, b.session, b.miss, p.ts AS prev_ts, p.model AS prev_model,
+        SELECT b.tool, b.id, b.ts, b.model, b.machine, b.session, b.miss,
+               MIN(b.miss, """ + _CTX.format(a="p") + """ - b.cr_tok) AS lost, p.ts AS prev_ts, p.model AS prev_model,
                x.extra_cost,
                EXISTS (SELECT 1 FROM events e INDEXED BY events_thread_ts WHERE e.tool = b.tool AND e.thread = b.thread
                        AND e.type = 'compaction' AND e.ts >= p.ts AND e.ts <= b.ts) AS compacted
@@ -1503,14 +1504,17 @@ def _rebuilds(scope: _Scope) -> Row:
               for name in REBUILD_CAUSES}
     found = []
     for row in rows:
+        if row["lost"] < REBUILD_MIN_TOKENS:  # most of it is new text, which no cache could hold
+            continue
         cause = _rebuild_cause(row)
+        extra = None if row["extra_cost"] is None else row["extra_cost"] * row["lost"] / row["miss"]
         causes[cause]["events"] += 1
-        causes[cause]["tokens"] += row["miss"]
-        causes[cause]["extra_cost"] += row["extra_cost"] or 0.0
-        causes[cause]["unpriced"] += row["extra_cost"] is None
+        causes[cause]["tokens"] += row["lost"]
+        causes[cause]["extra_cost"] += extra or 0.0
+        causes[cause]["unpriced"] += extra is None
         found.append({"ts": row["ts"], "tool": row["tool"], "machine": row["machine"], "session": row["session"],
                       "title": scope.session_fact(row["tool"], row["session"], "title"), "model": row["model"],
-                      "cause": cause, "tokens": row["miss"], "extra_cost": row["extra_cost"]})
+                      "cause": cause, "tokens": row["lost"], "extra_cost": extra})
     found.sort(key=lambda item: (-(item["extra_cost"] or 0.0), -item["tokens"]))
     return {"causes": list(causes.values()), "largest": found[:20]}
 

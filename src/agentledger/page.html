@@ -835,8 +835,8 @@ function glance(data) {
   return div("glance",
     item("spend", "Where did the money go?", spent.answer, spent.under, true),
     item("routing", "Do the routing rules work?", routing.answer, routing.under),
-    item("waste", "Where is money wasted?",
-      waste.extra > 0 ? "Known waste: " + money(waste.extra) + " in cache rebuilds"
+    item("waste", "What did a lost cache cost?",
+      waste.extra > 0 ? money(waste.extra) + " in cache rebuilds"
         : waste.unpriced ? plural(waste.events, "cache rebuild") + ", cost not known"
         : waste.events ? plural(waste.events, "cache rebuild") + " at no extra cost" : "No cache rebuilds found",
       [waste.worst && "Main cause: " + CAUSES[waste.worst.cause].toLowerCase() + ", " + money(waste.worst.extra_cost)
@@ -844,9 +844,10 @@ function glance(data) {
       (waste.extra > 0 && total > 0 ? percent(waste.extra / total)
         + (data.summary.totals.unpriced_calls ? " of known cost; cache" : " of all cost; cache") : "Cache")
         + " hit rate " + percent(data.efficiency.cache.overall),
-      waste.extra > 0 && waste.unpriced ? "This counts cache rebuilds with a price only ("
-        + (waste.unpriced === 1 ? "1 has" : count(waste.unpriced) + " have") + " none), not other waste."
-        : "This counts cache rebuilds only, not other waste."]));
+      waste.extra > 0 && waste.unpriced ? "Rebuilds with a price only: "
+        + (waste.unpriced === 1 ? "1 has" : count(waste.unpriced) + " have")
+        + " none. Without those after a compaction."
+        : "Without the rebuilds after a compaction."]));
 }
 
 /** The first card: the total of the range, then where it went. */
@@ -1089,8 +1090,8 @@ function verdicts(counts) {
       "No definition was known when the run started, it says inherit, or the transcript does not name the value"));
 }
 
-const ADVICE = {expiring: ["Use first", "ok"], room: ["Room", "quiet"], tight: ["Tight", "warn"],
-  unknown: ["Not known", "quiet"]};
+const ADVICE = {expiring: ["Resets soon", "ok"], room: ["OK", "quiet"], fast: ["Fast pace", "warn"],
+  tight: ["Tight", "warn"], unknown: ["Not known", "quiet"]};
 
 /** What to use now: one line per plan limit. The words come from the report, so all places say the same. */
 function roomStrip(advice) {
@@ -1109,7 +1110,7 @@ function limitUsers(row) {
     sub: money(item.cost)})), 1)];
   if (!sessions.length) return null;
   return fold("users:" + limitName(row), "What used it",
-    note("Share of the API list price of the calls in this window."),
+    note("Share of the API list price of the calls in this window. The plan can weigh tokens in another way."),
     list("Sessions", sessions, (item) => item.title || "untitled", (item) => [item.project, item.machine]
       .filter(Boolean).join(", ")),
     list("Tasks", tasks, (item) => item.folder || "no folder", (item) => [item.branch, item.machine]
@@ -1119,14 +1120,16 @@ function limitUsers(row) {
 
 const limitName = (row) => row.tool + ", " + row.name;
 
-/** What the pace up to the reading says about the end of the window: [text, kind of the bar]. */
+/** What the pace says about the end of the window: [text, kind of the bar, badge]. The state gives the warning. */
 function paceOf(row) {
-  if (row.used >= 1) return ["Used up until the reset", "bad"];
-  if (row.full_at !== null) {
-    return ["At this pace it is used up on " + clock(row.full_at) + ", before the reset", "warn"];
+  if (row.used >= 1) return ["Used up until the reset", "bad", "limit reached"];
+  const warning = row.state === "fast" || (row.state === "tight" && !row.blocked_by)
+    ? ["warn", ADVICE[row.state][0].toLowerCase()] : ["", null];
+  if (row.at_reset === null) return ["Too early in the window to give a pace", ...warning];
+  if (warning[1] && row.full_at !== null) {
+    return ["At this pace it is used up on " + clock(row.full_at) + ", before the reset", ...warning];
   }
-  if (row.at_reset === null) return ["Too early in the window to give a pace", ""];
-  return ["At this pace: " + percent(row.at_reset) + " at the reset", ""];
+  return ["At an even pace, day and night: " + percent(row.at_reset) + " at the reset", ...warning];
 }
 
 function limitCard(row) {
@@ -1138,14 +1141,14 @@ function limitCard(row) {
     return div("card limit", head, div("big", NONE), note("This window ended on " + clock(row.resets_at)
       + " and there is no reading of the next one. Last reading: " + read + "."));
   }
-  const [pace, kind] = paceOf(row);
+  const [pace, kind, warning] = paceOf(row);
   return div("card limit", head,
     div("big", percent(row.used), el("small", {}, " used")),
     el("div", {class: "gauge", role: "img", "aria-label": percent(row.used) + " used, " + percent(row.elapsed)
       + " of the time passed"},
       el("i", {class: kind, style: {width: Math.min(1, row.used) * 100 + "%"}}),
       el("b", {title: percent(row.elapsed) + " of the time had passed", style: {left: row.elapsed * 100 + "%"}})),
-    el("p", {}, kind && badge(kind === "bad" ? "limit reached" : "too fast", kind), kind && " ", pace),
+    el("p", {}, warning && badge(warning, kind), warning && " ", pace),
     facts(["Resets", clock(row.resets_at)], ["Time passed", percent(row.elapsed)],
       ["API list price of the calls", value],
       ["Reading", row.old && row.calls_since ? badge(read, "warn", "There were calls after it, so more is used now")
@@ -1176,7 +1179,7 @@ function renderPlan(data) {
     ], past, {by: "To"}), past.some((row) => row.at_least) && note("\"At least\": there is no "
       + "reading near the end of the window, so the use can have been higher."),
     note(reached.map((row) => limitName(row) + ": reached 100% in " + row.full + " of the last "
-      + plural(row.windows, "window")).join(". ") + ".")),
+      + plural(row.windows, "window") + (row.unsure ? ", not known for " + row.unsure : "")).join(". ") + ".")),
     note("The API list price covers the calls in this store. Use in other apps of the same account, such as chat, "
       + "counts for the plan and is not in it."),
   ];
@@ -1328,8 +1331,9 @@ function previousDefinition(row, all) {
 const CAUSES = {compaction: "After a compaction", model_change: "Model changed", idle_over_1h: "Idle over 1 hour",
   idle_over_5m: "Idle over 5 minutes", other: "Other"};
 
+/** The sums without the rebuilds after a compaction: a compaction makes the later calls cheaper, so it is no loss. */
 function rebuildTotals(data) {
-  const causes = data.efficiency.rebuilds.causes;
+  const causes = data.efficiency.rebuilds.causes.filter((row) => row.cause !== "compaction");
   const [worst] = [...causes].sort((a, b) => b.extra_cost - a.extra_cost);
   const sum = (name) => causes.reduce((all, row) => all + (row[name] || 0), 0);
   return {extra: sum("extra_cost"), events: sum("events"), unpriced: sum("unpriced"),
@@ -1372,7 +1376,8 @@ function renderWaste(data) {
         ranked(rebuilds.causes.map((row) => ({label: CAUSES[row.cause] || row.cause, value: row.extra_cost,
           text: rebuildCell(row), sub: plural(row.events, "time"),
           under: row.events > 0 && tokens(row.tokens) + " tokens"}))),
-        note("A rebuild sends context again that the cache had lost. Extra is its cost above the cache read price."
+        note("A rebuild sends context again that the cache had lost. Extra is its cost above the cache read price. "
+          + "The sum leaves out rebuilds after a compaction, because the shorter context makes later calls cheaper."
           + (sums.unpriced ? " A rebuild by a model without a price is counted, but its cost is not known." : ""))),
       card("Cost by context size of the call",
         ranked(context.buckets.map((row) => ({label: row.key + " tokens", value: row.cost, text: costCell(row),
@@ -1666,7 +1671,7 @@ function renderHealth(data) {
 
 const SECTIONS = {
   spend: ["Spend", renderSpend], plan: ["Plan", renderPlan], routing: ["Routing check", renderRouting],
-  waste: ["Waste", renderWaste],
+  waste: ["Cache and context", renderWaste],
   tasks: ["Tasks", renderTasks], sessions: ["Sessions", renderSessions], models: ["Models and effort", renderModels],
   agents: ["Agents and workflows", renderAgents], features: ["Features", renderFeatures],
     health: ["Data health", renderHealth],

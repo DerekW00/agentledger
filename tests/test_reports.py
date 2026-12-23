@@ -703,6 +703,20 @@ class EfficiencyTest(ReportCase):
         self.assertAlmostEqual(result["largest"][0]["extra_cost"], (20_000 * 4.8 + 10_000 * 7.8) / 1e6)
         self.assertEqual(len(result["largest"]), 1)  # the first call of the thread is no rebuild
 
+    def test_new_text_is_no_rebuild(self):
+        rows.price(self.conn, "claude-")
+        rows.call(self.conn, ts=NOW - 60, in_tok=15_000)
+        rows.call(self.conn, ts=NOW - 30, in_tok=0, cr_tok=15_000, cw_tok=30_000)
+        self.assertEqual(self.efficiency()["rebuilds"]["largest"], [])
+
+    def test_only_the_lost_part_of_a_rebuild_costs_extra(self):
+        rows.price(self.conn, "claude-")
+        rows.call(self.conn, ts=NOW - 60, in_tok=25_000)
+        rows.call(self.conn, ts=NOW - 30, in_tok=0, cw_tok=50_000)
+        row = self.efficiency()["rebuilds"]["largest"][0]
+        self.assertEqual(row["tokens"], 25_000)
+        self.assertAlmostEqual(row["extra_cost"], 25_000 * 4.8 / 1e6)
+
     def test_a_rebuild_without_a_price_is_counted_and_not_in_the_extra_cost(self):
         self.rebuild()
         rows.call(self.conn, ts=NOW - 990, model="claude-opus-5-6", in_tok=30_000, cost=None)

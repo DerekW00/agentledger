@@ -1,14 +1,14 @@
 # agentledger
 
 A local usage and cost monitor for AI coding agents. It reads the transcripts that Claude Code, Codex CLI and
-Antigravity already write, on one or more machines, and shows what you spent, on what, and where the spend was
-wasted.
+Antigravity already write, on one or more machines, and shows what you spent, on what, and what lost caches
+cost.
 
 It answers these questions, most important first:
 
 1. What did I spend, on which machine, tool, model and effort level?
 2. Is my routing working: does the model and effort that I defined do the work?
-3. Where is spend wasted (cache rebuilds, oversized contexts, expensive turns)?
+3. Where can I save (cache rebuilds, oversized contexts, expensive turns)?
 4. What did each model and effort level produce, and what do features cost (subagents, workflows, skills, slash
    commands, effort modes)?
 
@@ -180,7 +180,8 @@ the definition of that day.
 
 **A rebuild** is a call in the middle of a thread that could not reuse the prompt cache for most of its
 context. The report gives the cause it can see: a compaction, a model change, or an idle gap longer than the
-cache lifetime.
+cache lifetime. New text in the call does not count. A compaction is in the list and not in the sum, because the
+shorter context makes later calls cheaper.
 
 ## Plan limits
 
@@ -201,14 +202,15 @@ highest percent that was read.
 
 At the top of the page and of `agentledger`, a short list says what to use now:
 
-- **Use first**: 30% or more is left and the reset is less than 24 hours away. What is left is lost at the reset.
-- **Room**: nothing to look out for.
-- **Tight**: 90% or more is used, or the pace uses it up before the reset.
+- **Resets soon**: 30% or more is left and the reset is less than 24 hours away. What is left is lost at the reset.
+- **OK**: no warning.
+- **Fast pace**: 50% or more is used, and an even pace, day and night, uses up the rest before the reset.
+- **Tight**: 90% or more is used.
 - **Not known**: there is no reading of this window, or the last one is old and there were calls after it.
 
 "What used it" on each limit lists the sessions, tasks and agent types that cost most in that window. With
-`plan_notifications = yes` the dashboard server shows a macOS notification when a limit becomes tight or is about to
-expire, once per window. macOS shows it under the name "Script Editor". It is off by default.
+`plan_notifications = yes` the dashboard server shows a macOS notification when a limit gets a fast pace, becomes
+tight or resets soon, once each per window. macOS shows it under the name "Script Editor". It is off by default.
 
 A limit belongs to an account, so the readings of all machines go together: use one account per tool. The percent is
 the provider's own figure. It also counts use that is in no transcript, such as chat in the Claude app, so it can

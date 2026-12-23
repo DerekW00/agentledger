@@ -8,7 +8,7 @@ A local monitor for AI coding agents. It reads the transcripts that Claude Code,
 
 1. What did I spend, on which machine, tool, model and effort level?
 2. Is my routing working: does the model and effort that I defined do the work?
-3. Where is spend wasted (cache rebuilds, oversized contexts, expensive turns)?
+3. Where can I save (cache rebuilds, oversized contexts, expensive turns)?
 4. What did each model and effort level produce (turn outcomes, agent runs), and what do features cost (subagents, workflows, skills, slash commands, effort modes)?
 
 Not goals: billing-grade accounting, quality scoring, calls to any provider API, writes to any transcript, a hosted service.
@@ -312,7 +312,7 @@ Costs are stored per call and recomputed for all rows when the price table chang
 - Full read: the change time of a file does not show every way in which a transcript can arrive (a folder that is moved in keeps the times of its files; a folder that could not be read becomes readable; a clock is set back). So each machine gets a read of every file when its last such read is older than `full_read_days` (default 1; 0 turns this off). A machine whose first read had a `--days` limit keeps that limit until `sync --full` runs once.
 - Clock: when the clock value of a machine is lower than at its last complete sync, the stored position is dropped, so that the next sync reads every file. A clock value that is not a number from 0 to 10^11 is not stored, with the same result.
 - Notes: a complete sync returns, and stores in `machines.notes`, what it could not read: the count of files per reason, the warnings of the collector and of the store, and a clock that went back. A file that was not read counts until a read of every file no longer finds it. The command line prints the notes under the machine, `doctor` and the dashboard show them.
-- With `claude_plan_minutes` above 0, a sync of the local machine first runs `claude -p /usage` (no tools, no settings, no saved session, 45 seconds at most) when the last such run is older than that. Claude Code then renews the reading that the collector takes. With `antigravity_plan_minutes` above 0 it runs `agy usage --output-format json` in the same way, and stores the readings of the answer itself, because Antigravity keeps none in a file. A failure is noted and shown with the limits; it never stops a sync.
+- With `claude_plan_minutes` above 0, a sync of the local machine first runs `claude -p /usage` (no tools, no user settings, no saved session, 45 seconds at most) when the last such run is older than that. Claude Code then renews the reading that the collector takes. With `antigravity_plan_minutes` above 0 it runs `agy usage --output-format json` in the same way, and stores the readings of the answer itself, because Antigravity keeps none in a file. A failure is noted and shown with the limits; it never stops a sync.
 - A run without the `bye` line is rolled back and reported; `since` does not move.
 - A machine that cannot be reached is reported as skipped. Reports show the age of each machine's data.
 - Report commands sync only the machines whose last try is older than `auto_sync_minutes`, each judged by its own time. A try that failed counts, so a machine that is off does not make every command wait.
@@ -349,7 +349,7 @@ agentledger export           csv or json
 - **Role**: `main` for calls in main threads, `sub` for all agent threads.
 - **Cache hit rate**: `cr / ctx`, summed.
 - **Uncached tokens** of a call: `in + cw + cw1h`.
-- **Rebuild**: a call that is not the first of its thread, with at least 20,000 uncached tokens that are at least half of `ctx`. Cause, first match: `compaction` (a compaction event since the previous call), `model_change`, `idle_over_1h`, `idle_over_5m`, `other`. Extra cost of a rebuild = what its uncached tokens cost above the cache read rate.
+- **Rebuild**: a call that is not the first of its thread, with at least 20,000 uncached tokens that are at least half of `ctx`. Cause, first match: `compaction` (a compaction event since the previous call), `model_change`, `idle_over_1h`, `idle_over_5m`, `other`. The *lost* tokens are at most the context of the call before minus what this call read from the cache; the rest is new text. With fewer than 20,000 lost tokens a call is no rebuild. Extra cost of a rebuild = what its lost tokens cost above the cache read rate. The page leaves the rebuilds after a compaction out of its sum: the shorter context makes later calls cheaper, and the store cannot tell how much.
 - **Turn outcome flags** (proxies, not quality): `interrupted`, tool errors, API errors, denials, compactions, PR linked, duration, and `maybe_corrected` (the next human prompt in the thread starts with one of a short English list of correction words, and comes at most 30 minutes after the last call of the turn in its own thread before that prompt: calls of agents and calls after the next prompt are not what the user had seen; a prompt that comes before any answer corrects nothing; off when prompt text is not stored). The duration of a turn is the one that the tool recorded for its end or its abort, else the time from the prompt to the last call in its own thread.
 - **Lead model of a turn**: the model and effort of the main-thread calls with the most output tokens in that turn.
 - **Agent run**: one spawn and its child thread: calls, cost, first request `ctx`, duration, status. "Requested" is what the spawn call asked for; "actual" is what the child's calls show. A run counts once, for its *lead*: the model and effort of the calls that cost most. When the calls without a price hold more tokens than the calls with one, the cost says little, and the lead is the pair with the most tokens, then the most calls. A run *asked for another* model or effort when the spawn call names one and the lead is another: `inherit` asks for nothing, and letter case and outer spaces do not count. The model that an Antigravity spawn asks for is an alias of the tool (`pro`, `flash`) that no model id has to contain: it is shown and never judged. A run with calls on more than one named model is *mixed*; each call still counts for its own model in the sums per model, and the verdicts of the routing check judge the lead.
@@ -364,7 +364,7 @@ Comparisons between models are descriptive. Harder work usually goes to the larg
 
 ### 8.2 Dashboard
 
-One HTML page, rendered from the store. Order: plan limits stand after spend. (1) spend: totals, data age per machine, spend over time by model, machine, tool or role; (2) routing check; (3) waste: rebuilds by cause, cache hit rate, context sizes, the most expensive turns; then tasks, sessions, the model and effort table, agents and workflows, features, data health. The page opens on the last 7 days. Light and dark themes follow the system.
+One HTML page, rendered from the store. Order: plan limits stand after spend. (1) spend: totals, data age per machine, spend over time by model, machine, tool or role; (2) routing check; (3) cache and context: rebuilds by cause, cache hit rate, context sizes, the most expensive turns; then tasks, sessions, the model and effort table, agents and workflows, features, data health. The page opens on the last 7 days. Light and dark themes follow the system.
 
 The page works in two modes. Written by `agentledger html`, it holds its data and makes no request. Served by `agentledger serve`, it loads `/api/dashboard` for the chosen range, machine and tool, shows the state of a running sync, and has a Sync button. The served page keeps these choices and the chart switch in its address (`/?days=30&machine=NAME&tool=NAME&by=effort`), so a reload, a bookmark and the back button keep them. The server renders `GET /` with the range, machine and tool of the address already applied; a value that it cannot use gives the default, never an error.
 
@@ -380,17 +380,20 @@ Each plan limit has one state. The page, the terminal and the notifications all 
 | State | When |
 |---|---|
 | `unknown` | the window ended and there is no reading of the next one |
-| `tight` | 90% or more is used. An old reading is enough: the use of a window never goes down |
+| `tight` | 90% or more is used. An old reading is enough |
 | `unknown` | the reading is older than 5% of the window, and the store has calls for this limit after it |
-| `tight` | the pace reaches 100% before the reset |
-| `expiring` | the window is a day or longer, the reset is less than 24 hours away, and 30% or more is left |
+| `fast` | 50% or more is used, and the pace reaches 100% before the reset |
+| `expiring` | the window is a day or longer, the reset is less than 24 hours away, and 30% or more can still be used |
 | `room` | everything else |
 
-- A tight limit for all models of a tool makes the other limits of that tool tight too: a week with room does not help while the 5-hour limit is used up.
+- The pace is a straight line over day and night. A person who rests at night and at the weekend looks too fast early in the week, so below 50% the pace gives no warning. On the Codex history of one user the first version (a pace above 100% was `tight` from the start) warned at 6% to 27% used and was on for 61% of the time.
+- The use of a window is its highest reading. A session that is behind writes older figures: up to 23 points too low in real data.
+- The limit of one model family can give no more than the week of the whole tool has left, so its state and its text use the smaller one.
+- A tight limit for all models of a tool makes the other limits of that tool tight too: a week with room does not help while the 5-hour limit is used up. A fast pace holds nothing back.
 - Without a call after a reading the reading still holds, and the pace is the one up to now. With calls after it, the pace is the one up to the reading.
-- Order: expiring (nearest reset first), room (most unused at the reset first), tight, unknown. A window shorter than a day is listed only when it is tight.
+- Order: expiring (nearest reset first), room (most unused at the reset first), fast, tight, unknown. A window shorter than a day is listed only when it is fast or tight.
 - *What used it*: the five sessions, tasks and agent types with the highest cost in the window of a limit, for the models of that limit only, with their share of that cost. There is no plan percent per session: in real data 1% of a plan was worth amounts of API cost that differ by a factor of four between windows, so such a figure would look exact and be wrong.
-- *Notifications* (`plan_notifications = yes`, off by default, macOS only): after a sync, the dashboard server runs `osascript` for each limit that is tight or expiring, once per limit, window and state. The table `meta` remembers what was shown. The texts are arguments of a fixed script. A limit that is tight only because another one is gives none. A notification comes only after a new reading, so a limit that fills faster than its reading interval is reported late.
+- *Notifications* (`plan_notifications = yes`, off by default, macOS only): after a sync, the dashboard server runs `osascript` for each limit that is fast, tight or expiring, once per limit, window and state. The table `meta` remembers what was shown. The texts are arguments of a fixed script. A limit that is tight only because another one is gives none. A fast pace and 90% are two warnings. The use is as new as the last reading, so a limit that fills faster than its reading interval is reported late.
 
 ## 9. Privacy and security
 

@@ -213,9 +213,6 @@ def _print_overview(out: Printer, data: Row) -> None:
     out.cost_note(data["unpriced"])
 
 
-ADVICE = {"expiring": "Use first", "room": "Room", "tight": "Tight", "unknown": "Not known"}
-
-
 def _print_advice(out: Printer, data: Row) -> None:
     if not data["advice"]:
         return
@@ -223,7 +220,8 @@ def _print_advice(out: Printer, data: Row) -> None:
     width = max(map(len, names))
     last, lines = None, []
     for row, name in zip(data["advice"], names):
-        lines.append("%-9s  %s  %s" % ("" if row["state"] == last else ADVICE[row["state"]], text(name).ljust(width),
+        state = "" if row["state"] == last else plan.LABELS[row["state"]]
+        lines.append("%-11s  %s  %s" % (state, text(name).ljust(width),
                                        text(row["text"])))
         last = row["state"]
     out.block(lines)
@@ -247,7 +245,7 @@ def _print_users(out: Printer, limit: Row) -> None:
                for row in users["tasks"]]
             + [dict(row, kind="agent type", what=row["agent_type"] or "unknown", machine="")
                for row in users["agents"]])
-    out.table("What used %s, %s" % (limit["tool"], limit["name"]), [
+    out.table("What used %s, %s" % (text(limit["tool"]), text(limit["name"])), [
         Col("kind", "kind"), Col("what", "what"), Col("machine", "machine", extra=True), Col("cost", "cost", money),
         Col("share", "share", percent)], rows)
 
@@ -262,9 +260,9 @@ def _print_plan(out: Printer, data: Row) -> None:
         Col("last reading", "read_at", clock, extra=True), Col("API value", "cost", money, extra=True),
     ], data["past"])
     if data["reached"]:
-        out.block(["%s, %s: reached 100%% in %d of the last %d window%s" % (
-            row["tool"], text(row["name"]), row["full"], row["windows"], "" if row["windows"] == 1 else "s")
-            for row in data["reached"]])
+        out.block(["%s, %s: reached 100%% in %d of the last %d window%s%s" % (
+            text(row["tool"]), text(row["name"]), row["full"], row["windows"], "" if row["windows"] == 1 else "s",
+            "; not known for %d" % row["unsure"] if row["unsure"] else "") for row in data["reached"]])
     for limit in data["limits"]:
         _print_users(out, limit)
     failed = [row for row in data["refreshes"] if row["error"]]
@@ -273,7 +271,8 @@ def _print_plan(out: Printer, data: Row) -> None:
     if data["limits"]:
         out.block(["At reset: the use at the end of the window if the pace up to the reading stays the same.",
                    "API value: the list price of the calls in the store. Use in other apps of the same account",
-                   "counts for the plan and is not in it."])
+                   "counts for the plan and is not in it. What used it: shares of the API value. The plan can weigh",
+                   "tokens in another way."])
     else:
         out.block(["No plan readings. Codex writes them itself; for the others set claude_plan_minutes and",
                    "antigravity_plan_minutes in the config."])
@@ -521,6 +520,9 @@ def _print_efficiency(out: Printer, data: Row) -> None:
     out.table("Cache rebuilds by cause", [
         Col("cause", "cause"), Col("events", "events", number), Col("tokens", "tokens", tokens),
         Col("extra cost", "extra_cost", money)], [row for row in data["rebuilds"]["causes"] if row["events"]])
+    if any(row["cause"] == "compaction" and row["events"] for row in data["rebuilds"]["causes"]):
+        out.block(["A rebuild after a compaction is no loss by itself: the shorter context makes later calls",
+                   "cheaper."])
     out.table("Largest rebuilds", [
         Col("time", "ts", clock), Col("session", lambda row: row["title"] or row["session"]), Col("model", "model"),
         Col("cause", "cause"), Col("tokens", "tokens", tokens), Col("extra cost", "extra_cost", money),

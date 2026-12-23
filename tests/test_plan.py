@@ -198,7 +198,8 @@ class AdviceTest(PlanCase):
     def test_state_and_its_borders(self):
         for wanted, given in (
                 ("tight", dict(used=90, left=60)), ("room", dict(used=89, left=60)),
-                ("tight", dict(used=60, left=WEEK / 2)), ("room", dict(used=49, left=WEEK / 2)),
+                ("fast", dict(used=60, left=WEEK / 2)), ("room", dict(used=50, left=WEEK / 2)),
+                ("room", dict(used=49, left=WEEK * 0.9)), ("fast", dict(used=50, left=WEEK * 0.9)),
                 ("expiring", dict(used=70, left=DAY - 60)), ("room", dict(used=71, left=DAY - 60)),
                 ("room", dict(used=70, left=DAY + 60)),
                 ("room", dict(used=10, left=3600, length=5 * 3600.0)),
@@ -234,6 +235,42 @@ class AdviceTest(PlanCase):
         text = {row["label"]: row["text"] for row in plan.plan(self.conn, NOW)["advice"]}
         self.assertIn('held back by the limit "5 hours"', text["claude"])
 
+    def test_a_fast_pace_holds_nothing_back(self):
+        short = dict(reading(60, NOW, NOW + 4 * 3600, tool="claude", window_min=300), name="5 hours", id="s")
+        self.add(short, reading(10, NOW, tool="claude"))
+        self.assertEqual(self.advice(), [("claude", "room"), ("claude, 5 hours", "fast")])
+
+    def test_one_model_has_no_more_left_than_the_tool(self):
+        self.add(reading(85, NOW, NOW + 20 * 3600, tool="claude"),
+                 reading(10, NOW, NOW + 20 * 3600, tool="claude", scope="Fable"))
+        row = next(row for row in plan.plan(self.conn, NOW)["advice"] if row["scope"])
+        self.assertEqual(row["state"], "room")
+        self.assertIn('90% unused, but only 15% of the limit "weekly"', row["text"])
+
+    def test_a_session_that_is_behind_does_not_lower_the_use(self):
+        self.add(reading(99, NOW - 120))
+        self.add(reading(76, NOW - 60), machine="buildbox")
+        self.assertEqual(plan.plan(self.conn, NOW)["limits"][0]["used"], 0.99)
+
+    def test_a_window_that_has_not_started_does_not_end_the_current_one(self):
+        self.add(reading(95, NOW, NOW + 120), reading(1, NOW + 180, NOW + 180 + WEEK))
+        self.assertEqual(plan.plan(self.conn, NOW)["limits"][0]["used"], 0.95)
+
+    def test_a_past_window_without_a_late_reading_is_not_known(self):
+        self.add(reading(85, ENDS - WEEK - 2 * DAY, ENDS - WEEK), reading(5, NOW))
+        self.assertEqual([(row["full"], row["windows"], row["unsure"])
+                          for row in plan.plan(self.conn, NOW)["reached"]], [(0, 1, 1)])
+
+    def test_a_bad_limit_of_a_machine_is_refused_and_a_name_is_printable(self):
+        good = dict(reading(9, NOW), name="weekly\x1b]52;c;x\x07")
+        bad = [dict(good, id="b%d" % index, **change) for index, change in enumerate((
+            {"name": None}, {"name": "\x00"}, {"tool": "run this"}, {"window_min": None}, {"window_min": 10 ** 9}))]
+        hello = {"k": "hello", "schema": store.RECORD_SCHEMA, "collector": "t", "now": NOW, "py": "3"}
+        result = store.ingest(self.conn, "buildbox", [hello, good, *bad, {"k": "bye", "files": 0, "warnings": []}])
+        self.assertTrue(result.complete)
+        self.assertEqual([tuple(row) for row in self.conn.execute("SELECT tool, name FROM limits")],
+                         [("codex", "weekly]52;c;x")])
+
     def test_a_tight_limit_of_one_model_holds_no_other_back(self):
         self.add(reading(97, NOW, tool="claude", scope="Fable"), reading(10, NOW, tool="claude"))
         self.assertEqual(self.advice(), [("claude", "room"), ("claude, Fable", "tight")])
@@ -242,7 +279,7 @@ class AdviceTest(PlanCase):
         self.add(reading(100, ENDS - WEEK - DAY, ENDS - WEEK), reading(99, ENDS - 2 * WEEK - 60, ENDS - 2 * WEEK),
                  reading(5, NOW))
         self.assertEqual(plan.plan(self.conn, NOW)["reached"],
-                         [{"tool": "codex", "name": "weekly", "full": 1, "windows": 2}])
+                         [{"tool": "codex", "name": "weekly", "full": 1, "windows": 2, "unsure": 0}])
 
     def test_what_used_a_limit(self):
         for index, (model, ts, cost) in enumerate((
@@ -276,7 +313,13 @@ class NotifyTest(PlanCase):
         self.assertEqual((self.notify(NOW + 1200), self.notify(NOW + 1800)), (1, 0))
         self.add(reading(95, NOW + 2 * DAY, NOW + DAY + WEEK))
         self.assertEqual(self.notify(NOW + 2 * DAY), 1)
-        self.assertEqual(self.shown, ["codex: expiring", "codex: tight", "codex: tight"])
+        self.assertEqual(self.shown, ["codex: resets soon", "codex: tight", "codex: tight"])
+
+    def test_a_fast_pace_and_90_percent_are_two_warnings(self):
+        for used, ts in ((20, NOW), (55, NOW + 3600), (70, NOW + 7200), (91, NOW + DAY)):
+            self.add(reading(used, ts, NOW + 6 * DAY))
+            self.notify(ts)
+        self.assertEqual(self.shown, ["codex: fast pace", "codex: tight"])
 
     def test_room_and_limits_that_are_only_held_back_say_nothing(self):
         self.add(reading(10, NOW), reading(97, NOW, tool="claude"), reading(10, NOW, tool="claude", scope="Fable"))
@@ -301,6 +344,8 @@ class NotifyTest(PlanCase):
             given = run.call_args[0][0]
             self.assertEqual(given[-2:], ['agentledger, a" & quit', "b"])
             self.assertNotIn("quit", " ".join(given[:-2]))
+            self.assertTrue(plan._show("a\0b", "c\x1b"))
+            self.assertEqual(run.call_args[0][0][-2:], ["agentledger, ab", "c"])
             run.side_effect = OSError
             self.assertFalse(plan._show("a", "b"))
         with mock.patch.object(plan.sys, "platform", "linux"), mock.patch.object(plan.subprocess, "run") as run:

@@ -22,6 +22,9 @@ _MIRROR_NAME_CHARS = 12
 # a machine could make a sum overflow, or give a time that no clock function takes, and every report would fail.
 _MAX_COUNT = 10 ** 10
 _MAX_REAL = 1e15
+_LABEL_CHARS = 100
+_MAX_WINDOW_MIN = 366 * 1440
+LIMIT_TOOLS = ("claude", "codex", "antigravity")
 _MAX_TIME = 1e11  # seconds since 1970: the year 5138
 
 
@@ -173,6 +176,26 @@ def _flags(value: Any) -> str:
     return ",".join(sorted({_text(flag) or "" for flag in value} - {""}))
 
 
+def _label(value: Any) -> Optional[str]:
+    """A short name that is shown to the user: printable characters only."""
+    label = "".join(char for char in _text(value) or "" if char.isprintable())[:_LABEL_CHARS].strip()
+    return label or None
+
+
+def _limit_name(value: Any) -> str:
+    label = _label(value)
+    if label is None:
+        raise ValueError("missing name")
+    return label
+
+
+def _window_min(value: Any) -> int:
+    minutes = _int(value)
+    if minutes is None or not 0 < minutes <= _MAX_WINDOW_MIN:
+        raise ValueError("not a window")
+    return minutes
+
+
 _Column = Tuple[str, str, Callable[[Any], Any]]  # contract key, column, converter
 
 
@@ -199,7 +222,8 @@ _KINDS: Dict[str, Tuple[str, Tuple[_Column, ...]]] = {
             + _columns(_int, "agents") + _columns(_real, "duration_ms") + _columns(_time, "start_ts")),
     "event": ("events", _columns(_text, "thread", "prompt", "type", "s")
               + _columns(_time, "ts") + _columns(_real, "n")),
-    "limit": ("limits", _columns(_text, "name", "scope", "plan") + _columns(_int, "window_min")
+    "limit": ("limits", _columns(_limit_name, "name") + _columns(_label, "scope", "plan")
+              + _columns(_window_min, "window_min")
               + _columns(_real, "used") + _columns(_time, "resets_at", "ts")),
 }
 RECORD_TABLES = tuple(table for table, _ in _KINDS.values())
@@ -334,6 +358,8 @@ class _Stage:
 
     def _row(self, kind: str, record: dict) -> tuple:
         values = [_required(record, "tool"), _required(record, "id")]
+        if kind == "limit" and values[0] not in LIMIT_TOOLS:
+            raise ValueError("a limit of an unknown tool")
         values.extend([convert(record.get(key)) for key, _, convert in _KINDS[kind][1]])
         folder = _text(record.get("mirror"))
         if folder:
