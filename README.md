@@ -199,6 +199,17 @@ highest percent that was read.
   `agy usage` at most every 30 minutes, and stores its answer. That is a request from Antigravity to Google, with no
   model call. It is off by default. The limits are per group of models, weekly and 5 hours.
 
+At the top of the page and of `agentledger`, a short list says what to use now:
+
+- **Use first**: 30% or more is left and the reset is less than 24 hours away. What is left is lost at the reset.
+- **Room**: nothing to look out for.
+- **Tight**: 90% or more is used, or the pace uses it up before the reset.
+- **Not known**: there is no reading of this window, or the last one is old and there were calls after it.
+
+"What used it" on each limit lists the sessions, tasks and agent types that cost most in that window. With
+`plan_notifications = yes` the dashboard server shows a macOS notification when a limit becomes tight or is about to
+expire, once per window. macOS shows it under the name "Script Editor". It is off by default.
+
 A limit belongs to an account, so the readings of all machines go together: use one account per tool. The percent is
 the provider's own figure. It also counts use that is in no transcript, such as chat in the Claude app, so it can
 rise while the cost in the store does not.
@@ -216,6 +227,7 @@ auto_sync_minutes = 10
 full_read_days = 1
 claude_plan_minutes = 0
 antigravity_plan_minutes = 0
+plan_notifications = no
 
 [machine:buildbox]
 ssh = alex@buildbox

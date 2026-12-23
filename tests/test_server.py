@@ -297,6 +297,15 @@ class SyncTest(ServerCase):
         self.post_sync()
         self.assertIsNone(self.finished()["error"])
 
+    def test_a_sync_notifies_only_when_the_config_says_so(self):
+        for wanted in (False, True):
+            self.cfg.plan_notifications = wanted
+            with mock.patch.object(server.plan, "notify", side_effect=RuntimeError("no")) as notify, \
+                    redirect_stderr(io.StringIO()):
+                self.post_sync()
+                self.assertIsNone(self.finished()["error"])
+            self.assertEqual(notify.called, wanted)
+
     def test_a_demo_store_is_never_synced(self):
         demo = self.start(self.db_file, None)
         with mock.patch.object(server.sync, "sync") as real:

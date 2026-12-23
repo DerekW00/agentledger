@@ -142,6 +142,11 @@ section { margin-top: 36px; }
 .meter.zero { background: none !important; }
 .limit .big { font-size: 28px; line-height: 1.2; font-weight: 650; letter-spacing: -.01em; }
 .limit .big small { font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--muted); }
+.room { display: grid; grid-template-columns: auto auto 1fr; gap: 4px 18px; margin-bottom: 14px; font-size: 13.5px;
+  color: inherit; text-decoration: none; }
+.room:hover { border-color: var(--axis); }
+.room > * + * { margin-top: 0; }
+.room b { font-weight: 600; }
 .gauge { position: relative; height: 10px; border-radius: 5px; background: var(--sunken); forced-color-adjust: none; }
 .gauge i { position: absolute; inset: 0 auto 0 0; border-radius: 5px; background: var(--s1); }
 .gauge i.warn { background: var(--warn); }
@@ -1084,6 +1089,34 @@ function verdicts(counts) {
       "No definition was known when the run started, it says inherit, or the transcript does not name the value"));
 }
 
+const ADVICE = {expiring: ["Use first", "ok"], room: ["Room", "quiet"], tight: ["Tight", "warn"],
+  unknown: ["Not known", "quiet"]};
+
+/** What to use now: one line per plan limit. The words come from the report, so all places say the same. */
+function roomStrip(advice) {
+  if (!advice.length) return null;
+  return el("a", {class: "card room", href: "#plan", "aria-label": "Plan limits: what has room now"},
+    advice.map((row, index) => [
+      span("", (!index || advice[index - 1].state !== row.state) && badge(...ADVICE[row.state])),
+      el("b", {}, row.label), span("", row.text)]));
+}
+
+/** The sessions, tasks and agent types that cost most in the window of a limit. */
+function limitUsers(row) {
+  const {sessions, tasks, agents} = row.users;
+  const list = (title, rows, label, under) => rows.length > 0 && [el("h3", {}, title), ranked(rows.map((item) => ({
+    label: label(item), under: under && under(item), value: item.share, text: percent(item.share),
+    sub: money(item.cost)})), 1)];
+  if (!sessions.length) return null;
+  return fold("users:" + limitName(row), "What used it",
+    note("Share of the API list price of the calls in this window."),
+    list("Sessions", sessions, (item) => item.title || "untitled", (item) => [item.project, item.machine]
+      .filter(Boolean).join(", ")),
+    list("Tasks", tasks, (item) => item.folder || "no folder", (item) => [item.branch, item.machine]
+      .filter(Boolean).join(", ")),
+    list("Agent types", agents, (item) => item.agent_type || "unknown"));
+}
+
 const limitName = (row) => row.tool + ", " + row.name;
 
 /** What the pace up to the reading says about the end of the window: [text, kind of the bar]. */
@@ -1113,13 +1146,14 @@ function limitCard(row) {
       el("i", {class: kind, style: {width: Math.min(1, row.used) * 100 + "%"}}),
       el("b", {title: percent(row.elapsed) + " of the time had passed", style: {left: row.elapsed * 100 + "%"}})),
     el("p", {}, kind && badge(kind === "bad" ? "limit reached" : "too fast", kind), kind && " ", pace),
-    facts(["Resets", clock(row.resets_at)], ["Time passed", percent(row.elapsed) + " at the reading"],
+    facts(["Resets", clock(row.resets_at)], ["Time passed", percent(row.elapsed)],
       ["API list price of the calls", value],
-      ["Reading", row.old ? badge(read, "warn", "Too old to say how much is used now") : read]));
+      ["Reading", row.old && row.calls_since ? badge(read, "warn", "There were calls after it, so more is used now")
+        : read]), limitUsers(row));
 }
 
 function renderPlan(data) {
-  const {limits, past, refreshes} = data.plan;
+  const {limits, past, reached, refreshes} = data.plan;
   const failed = refreshes.filter((row) => row.error).map((row) => row.tool + ": " + row.error).join("; ");
   if (!limits.length) {
     return [card("No plan readings", note("Codex writes its plan limits into its transcripts. Claude Code and "
@@ -1140,7 +1174,9 @@ function renderPlan(data) {
       text("Last reading", (row) => row.read_at, {optional: true, fixed: true, cell: (row) => clock(row.read_at)}),
       costColumn({label: "API list price"}),
     ], past, {by: "To"}), past.some((row) => row.at_least) && note("\"At least\": there is no "
-      + "reading near the end of the window, so the use can have been higher.")),
+      + "reading near the end of the window, so the use can have been higher."),
+    note(reached.map((row) => limitName(row) + ": reached 100% in " + row.full + " of the last "
+      + plural(row.windows, "window")).join(". ") + ".")),
     note("The API list price covers the calls in this store. Use in other apps of the same account, such as chat, "
       + "counts for the plan and is not in it."),
   ];
@@ -1689,7 +1725,8 @@ function render() {
     assignModelColors([...data.summary.by_model].sort((a, b) => b.cost - a.cost || b.calls - a.calls)
       .map((row) => row.key));
     const first = !data.health.machines.length && !data.health.store.rows.calls;
-    byId("top").replaceChildren(!isEmpty ? glance(data) : card(first ? "No machine has synced yet: run agentledger sync"
+    byId("top").replaceChildren(roomStrip(data.plan.advice) || "", !isEmpty ? glance(data) : card(first
+      ? "No machine has synced yet: run agentledger sync"
       : "No data in this range", note(first
         ? "The first sync reads all transcripts on this machine and can take a few minutes."
       : "Choose a longer range or clear the filters. Data health below shows what the store has.")));

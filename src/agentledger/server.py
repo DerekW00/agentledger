@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 from urllib.parse import parse_qs, urlsplit
 
-from . import config, reports, store, sync
+from . import config, plan, reports, store, sync
 
 HOST = "127.0.0.1"
 DEFAULT_DAYS = 7
@@ -176,6 +176,8 @@ class Syncer:
             only = [cfg.local_name] if scope == "local" else None
             with closing(store.connect(self._db_file)) as conn:
                 found = (self._sync_fn or sync.sync)(conn, cfg, only=only)
+                if cfg.plan_notifications:
+                    self._guarded(lambda: plan.notify(conn), default=0)
             results = [{"machine": row.machine, "ok": row.ok, "status": row.status, "records": row.records,
                         "seconds": row.seconds, "notes": list(getattr(row, "notes", ()))} for row in found]
         except Exception as caught:  # a sync that fails must never stop the server

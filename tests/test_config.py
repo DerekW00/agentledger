@@ -41,6 +41,10 @@ class LoadTest(unittest.TestCase):
             cfg = self.load("[agentledger]\n" + text + "\n")
             self.assertEqual((cfg.claude_plan_minutes, cfg.antigravity_plan_minutes), wanted)
 
+    def test_notifications_are_off_unless_the_config_says_yes(self):
+        for text, wanted in (("", False), ("plan_notifications = yes", True), ("plan_notifications = maybe", False)):
+            self.assertIs(self.load("[agentledger]\n" + text + "\n").plan_notifications, wanted)
+
     def test_full_read_days_below_zero_is_off(self):
         self.assertEqual(self.load("[agentledger]\nlocal_name = desk\nfull_read_days = -2\n").full_read_days, 0)
 

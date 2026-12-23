@@ -1,4 +1,5 @@
 import _path  # noqa: F401
+import contextlib
 import datetime
 import json
 import os
@@ -12,7 +13,7 @@ from unittest import mock
 import _rows as rows
 import make_fixtures as fx
 from _rows import DAY, NOW
-from agentledger import collector, config, plan, store, sync
+from agentledger import collector, config, plan, reports, store, sync
 
 WEEK = 7 * DAY
 ENDS = 60.0 * round((NOW + 2 * DAY) / 60)
@@ -133,7 +134,7 @@ class PlanTest(PlanCase):
 
     def test_a_pace_above_the_limit_says_when_it_is_full(self):
         self.add(reading(80, ENDS - WEEK / 2))
-        row = plan.plan(self.conn, ENDS - WEEK / 2 + 60)["limits"][0]
+        row = plan.plan(self.conn, ENDS - WEEK / 2)["limits"][0]
         self.assertAlmostEqual(row["at_reset"], 1.6)
         self.assertAlmostEqual(row["full_at"], ENDS - WEEK + WEEK / 2 / 0.8, delta=1)
 
@@ -177,6 +178,134 @@ class PlanTest(PlanCase):
                          {("claude", "weekly"): (6.0, 1), ("claude", "weekly, Fable"): (4.0, 0),
                           ("codex", "weekly"): (0.0, 0)})
         self.assertEqual({r["tool"] for r in plan.plan(self.conn, NOW, tool="codex")["limits"]}, {"codex"})
+
+
+class AdviceTest(PlanCase):
+    """The rules of DESIGN 8.4, each with its border."""
+
+    def advice(self, now=NOW):
+        return [(row["label"], row["state"]) for row in plan.plan(self.conn, now)["advice"]]
+
+    def state(self, used, left, length=WEEK, read=60.0, calls=0):
+        """The state of one limit with ``left`` seconds to its reset."""
+        with contextlib.closing(rows.new_store()) as conn:
+            self.conn = conn
+            for _ in range(calls):
+                rows.call(conn, ts=NOW - 1, tool="codex")
+            self.add(reading(used, NOW - read, NOW + left, window_min=length / 60))
+            return plan.plan(conn, NOW)["limits"][0]["state"]
+
+    def test_state_and_its_borders(self):
+        for wanted, given in (
+                ("tight", dict(used=90, left=60)), ("room", dict(used=89, left=60)),
+                ("tight", dict(used=60, left=WEEK / 2)), ("room", dict(used=49, left=WEEK / 2)),
+                ("expiring", dict(used=70, left=DAY - 60)), ("room", dict(used=71, left=DAY - 60)),
+                ("room", dict(used=70, left=DAY + 60)),
+                ("room", dict(used=10, left=3600, length=5 * 3600.0)),
+                ("unknown", dict(used=10, left=-60)),
+                ("unknown", dict(used=10, left=3 * DAY, read=DAY, calls=1)),
+                ("room", dict(used=10, left=3 * DAY, read=DAY)),
+                ("room", dict(used=10, left=3 * DAY, read=3600, calls=1)),
+                ("tight", dict(used=95, left=3 * DAY, read=DAY, calls=1))):
+            with self.subTest(**given):
+                self.assertEqual(self.state(**given), wanted)
+
+    def test_the_pace_goes_on_while_nothing_is_used(self):
+        self.add(reading(60, ENDS - WEEK / 2))
+        self.assertAlmostEqual(plan.plan(self.conn, ENDS - WEEK / 4)["limits"][0]["at_reset"], 0.8)
+        rows.call(self.conn, ts=ENDS - WEEK / 2 + 60, tool="codex")
+        self.assertAlmostEqual(plan.plan(self.conn, ENDS - WEEK / 4)["limits"][0]["at_reset"], 1.2)
+
+    def test_order(self):
+        self.add(reading(20, NOW, NOW + 3 * DAY), reading(95, NOW, NOW + DAY, tool="claude", scope="Fable"),
+                 reading(10, NOW, NOW + 7200, tool="antigravity", scope="Gemini"),
+                 reading(10, NOW, NOW + 3600, tool="antigravity", scope="GPT"),
+                 reading(1, NOW, NOW + 3 * DAY, tool="claude"))
+        self.assertEqual(self.advice(), [
+            ("antigravity, GPT", "expiring"), ("antigravity, Gemini", "expiring"), ("claude", "room"),
+            ("codex", "room"), ("claude, Fable", "tight")])
+
+    def test_a_tight_limit_of_the_whole_tool_holds_the_others_back(self):
+        short = dict(reading(97, NOW, NOW + 3600, tool="claude", window_min=300), name="5 hours", id="s")
+        self.add(short, reading(10, NOW, tool="claude"), reading(10, NOW, tool="claude", scope="Fable"),
+                 reading(10, NOW))
+        self.assertEqual(self.advice(), [("codex", "room"), ("claude, 5 hours", "tight"), ("claude", "tight"),
+                                         ("claude, Fable", "tight")])
+        text = {row["label"]: row["text"] for row in plan.plan(self.conn, NOW)["advice"]}
+        self.assertIn('held back by the limit "5 hours"', text["claude"])
+
+    def test_a_tight_limit_of_one_model_holds_no_other_back(self):
+        self.add(reading(97, NOW, tool="claude", scope="Fable"), reading(10, NOW, tool="claude"))
+        self.assertEqual(self.advice(), [("claude", "room"), ("claude, Fable", "tight")])
+
+    def test_how_often_a_limit_was_reached(self):
+        self.add(reading(100, ENDS - WEEK - DAY, ENDS - WEEK), reading(99, ENDS - 2 * WEEK - 60, ENDS - 2 * WEEK),
+                 reading(5, NOW))
+        self.assertEqual(plan.plan(self.conn, NOW)["reached"],
+                         [{"tool": "codex", "name": "weekly", "full": 1, "windows": 2}])
+
+    def test_what_used_a_limit(self):
+        for index, (model, ts, cost) in enumerate((
+                ("claude-fable-5-2", NOW - 60, 3.0), ("claude-fable-5-2", NOW - 60, 1.0),
+                ("claude-opus-5-6", NOW - 60, 50.0), ("claude-fable-5-2", ENDS - WEEK - 60, 50.0))):
+            rows.thread(self.conn, "t%d" % index, title="title %d" % index)
+            rows.call(self.conn, thread="t%d" % index, ts=ts, model=model, cost=cost)
+        self.add(reading(10, NOW, tool="claude", scope="Fable"))
+        users = reports.plan_limits(self.conn, NOW)["limits"][0]["users"]
+        self.assertEqual([(row["title"], row["share"]) for row in users["sessions"]],
+                         [("title 0", 0.75), ("title 1", 0.25)])
+        self.assertEqual(sum(row["share"] for row in users["tasks"]), 1.0)
+        self.assertEqual(users["agents"], [])
+
+
+class NotifyTest(PlanCase):
+    def setUp(self):
+        super().setUp()
+        self.shown = []
+
+    def notify(self, now=NOW, works=True):
+        def show(title, words):
+            self.shown.append(title)
+            return works
+        return plan.notify(self.conn, now, show)
+
+    def test_once_per_window_and_state(self):
+        self.add(reading(40, NOW, NOW + DAY - 60))
+        self.assertEqual((self.notify(), self.notify(NOW + 600)), (1, 0))
+        self.add(reading(92, NOW + 1200, NOW + DAY - 30))
+        self.assertEqual((self.notify(NOW + 1200), self.notify(NOW + 1800)), (1, 0))
+        self.add(reading(95, NOW + 2 * DAY, NOW + DAY + WEEK))
+        self.assertEqual(self.notify(NOW + 2 * DAY), 1)
+        self.assertEqual(self.shown, ["codex: expiring", "codex: tight", "codex: tight"])
+
+    def test_room_and_limits_that_are_only_held_back_say_nothing(self):
+        self.add(reading(10, NOW), reading(97, NOW, tool="claude"), reading(10, NOW, tool="claude", scope="Fable"))
+        self.notify()
+        self.assertEqual(self.shown, ["claude: tight"])
+
+    def test_what_could_not_be_shown_is_tried_again(self):
+        self.add(reading(97, NOW))
+        self.assertEqual((self.notify(works=False), self.notify()), (0, 1))
+
+    def test_a_damaged_memory_does_not_stop_it(self):
+        self.add(reading(97, NOW))
+        for value in ("{", "[]", '{"a": "x"}'):
+            self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('plan_notified', ?)", (value,))
+            with self.subTest(value=value):
+                self.assertEqual(self.notify(), 1)
+
+    def test_texts_are_arguments_and_never_script(self):
+        with mock.patch.object(plan.sys, "platform", "darwin"), mock.patch.object(plan.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(plan._show('a" & quit', "b"))
+            given = run.call_args[0][0]
+            self.assertEqual(given[-2:], ['agentledger, a" & quit', "b"])
+            self.assertNotIn("quit", " ".join(given[:-2]))
+            run.side_effect = OSError
+            self.assertFalse(plan._show("a", "b"))
+        with mock.patch.object(plan.sys, "platform", "linux"), mock.patch.object(plan.subprocess, "run") as run:
+            self.assertFalse(plan._show("a", "b"))
+            run.assert_not_called()
 
 
 class OldStoreTest(unittest.TestCase):

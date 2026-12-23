@@ -221,7 +221,7 @@ files(machine, path, tool, size, mtime, lines, bad_lines, skipped, seen_at, PRIM
 prices(pattern PK, input, output, cache_read, cache_write, cache_write_1h,
        long_over, long_in_mult, long_out_mult, fast_mult, source, as_of)
 mirror_alias(mirror PK, machine)
-meta(key PK, value)            # schema version, price table hash, unfinished_sync, claude_plan and antigravity_plan (last request),
+meta(key PK, value)            # schema version, price table hash, unfinished_sync, claude_plan and antigravity_plan (last request), plan_notified (what was shown),
                                # definitions_read:<machine>
 definitions(machine, tool, id, first_seen, last_seen, since, until, mtime, scope, name, model, effort, path,
             current, PRIMARY KEY(machine, tool, id, first_seen))
@@ -373,6 +373,25 @@ The page works in two modes. Written by `agentledger html`, it holds its data an
 - `agentledger serve` listens on `127.0.0.1` only. A timer syncs the local machine every `auto_sync_minutes`. Opening or refreshing the page starts a sync of all machines, at most once every two minutes; the Sync button always starts one. When another site sent the browser to the page (the request header `Sec-Fetch-Site` is neither `none` nor `same-origin`), the page does not start a sync by itself: a sync can open `ssh`, and only the person at the computer should cause that. The page shows the age of each machine's data and the result of the last sync.
 - `agentledger service install` writes one launchd agent file under `~/Library/LaunchAgents` that runs `serve --no-open` after login and restarts it when it stops. The command prints the file path and its content. `service remove` unloads it and deletes the file. `service status` says whether it is loaded and running. Other systems: not in this version.
 
+### 8.4 Plan advice
+
+Each plan limit has one state. The page, the terminal and the notifications all show the state that `plan.plan` gives, so they cannot disagree. First match wins:
+
+| State | When |
+|---|---|
+| `unknown` | the window ended and there is no reading of the next one |
+| `tight` | 90% or more is used. An old reading is enough: the use of a window never goes down |
+| `unknown` | the reading is older than 5% of the window, and the store has calls for this limit after it |
+| `tight` | the pace reaches 100% before the reset |
+| `expiring` | the window is a day or longer, the reset is less than 24 hours away, and 30% or more is left |
+| `room` | everything else |
+
+- A tight limit for all models of a tool makes the other limits of that tool tight too: a week with room does not help while the 5-hour limit is used up.
+- Without a call after a reading the reading still holds, and the pace is the one up to now. With calls after it, the pace is the one up to the reading.
+- Order: expiring (nearest reset first), room (most unused at the reset first), tight, unknown. A window shorter than a day is listed only when it is tight.
+- *What used it*: the five sessions, tasks and agent types with the highest cost in the window of a limit, for the models of that limit only, with their share of that cost. There is no plan percent per session: in real data 1% of a plan was worth amounts of API cost that differ by a factor of four between windows, so such a figure would look exact and be wrong.
+- *Notifications* (`plan_notifications = yes`, off by default, macOS only): after a sync, the dashboard server runs `osascript` for each limit that is tight or expiring, once per limit, window and state. The table `meta` remembers what was shown. The texts are arguments of a fixed script. A limit that is tight only because another one is gives none. A notification comes only after a new reading, so a limit that fills faster than its reading interval is reported late.
+
 ## 9. Privacy and security
 
 - Everything stays on the user's machines. No telemetry, no network call except the user's own `ssh` and, only when `claude_plan_minutes` or `antigravity_plan_minutes` is set, the usage request of that tool.
@@ -406,7 +425,7 @@ docs/DESIGN.md
 - Credit balances and spend caps of a plan.
 - Pull request outcome (merged, CI state, review rounds) through the user's own `gh`. It would be the tool's only network use, so it will be opt-in.
 - A user rating per session or turn (`agentledger rate`), which would give a real outcome label.
-- A menu bar item, a weekly digest, alerts and budgets.
+- A menu bar item, a weekly digest, budgets, and notifications on systems other than macOS.
 - An access token for the dashboard page.
 - A background service on systems other than macOS.
 - Other tools (Gemini CLI, OpenCode, Cursor agent): each needs one parser that emits the records of section 3.
@@ -458,7 +477,7 @@ collector.py   self-contained: standard library only, imports nothing from this 
 config.py      paths(), load(), add_machine(), remove_machine(), check_machine()      (see the file)
                default_name() -> str        the machine name when the config gives none
                Config fields: local_name, store_text, auto_sync_minutes, full_read_days,
-               claude_plan_minutes, antigravity_plan_minutes, machines, prices
+               claude_plan_minutes, antigravity_plan_minutes, plan_notifications, machines, prices
                set_price(prefix, values, config_file=None) -> None      write or replace one [price:PREFIX] section
                check_price_value(key, value) -> None        raise ValueError unless the number can be that price key
                remove_price(prefix, config_file=None) -> bool

@@ -139,7 +139,9 @@ class _Scope:
     TABLES = ("scope_calls", "scope_turns", "scope_events", "scope_agents", "scope_runs", "scope_rates",
               "scope_definitions")
 
-    def __init__(self, conn: sqlite3.Connection, where: str, params: Mapping[str, Any]) -> None:
+    def __init__(self, conn: sqlite3.Connection, where: str, params: Mapping[str, Any], calls: str = "") -> None:
+        """``calls`` is one more condition, for the calls (``c``) only."""
+        self._calls = " AND " + calls if calls else ""
         self.conn = conn
         self.params = dict(params)
         self._where = where
@@ -147,7 +149,7 @@ class _Scope:
 
     def __enter__(self) -> "_Scope":
         self._drop()
-        self.conn.execute(_CREATE_CALLS + self.where("c"), self.params)
+        self.conn.execute(_CREATE_CALLS + self.where("c") + self._calls, self.params)
         self.conn.execute(_CREATE_TURNS + self.where("p"), self.params)
         return self
 
@@ -1713,7 +1715,7 @@ def dashboard(conn: sqlite3.Connection, days: int = 7, machine: Optional[str] = 
     Keys: ``meta`` (``generated_at``, ``days``, ``start``, ``end``, ``machine``, ``tool``, ``machines_available``,
     ``tools_available``, ``tz``, ``version``) and ``overview``, ``summary``, ``models``, ``turns`` (100 rows),
     ``sessions`` (100 rows), ``tasks`` (50 rows), ``agents``, ``routing``, ``features``, ``efficiency``, ``health``:
-    each the dict of that report, and ``plan`` (as in ``plan.plan``; it does not depend on the range or the machine).
+    each the dict of that report, and ``plan`` (as in ``plan_limits``; it does not depend on the range or the machine).
     """
     start, end = period(days, now)
     scan = _scan_calls(conn)
@@ -1726,7 +1728,7 @@ def dashboard(conn: sqlite3.Connection, days: int = 7, machine: Optional[str] = 
             "sessions": _sessions(scope, 100), "agents": _agents(scope, 50), "features": _features(scope),
             "efficiency": _efficiency(scope), "tasks": _tasks(scope, 50), "routing": _routing(scope), "health": state,
         }
-    data["plan"] = plan.plan(conn, end, tool)
+    data["plan"] = plan_limits(conn, end, tool)
     data["overview"] = recent if recent is not None else overview(conn, end, machine, tool)
     data["meta"] = {
         "generated_at": end, "days": days, "start": start, "end": end, "machine": machine, "tool": tool,
@@ -1735,6 +1737,39 @@ def dashboard(conn: sqlite3.Connection, days: int = 7, machine: Optional[str] = 
         "tz": time.tzname[max(0, time.localtime(end).tm_isdst)], "version": __version__,
     }
     return data
+
+
+USERS_LISTED = 5
+
+
+def plan_limits(conn: sqlite3.Connection, now: Optional[float] = None, tool: Optional[str] = None) -> Row:
+    """``plan.plan`` with ``users`` in each row of ``limits``: what cost most in its window.
+
+    ``users`` has ``sessions`` (``id``, ``title``, ``project``, ``machine``), ``tasks`` (``folder``, ``branch``,
+    ``machine``) and ``agents`` (``agent_type``), each up to 5 rows by cost with ``cost`` and ``share`` of the window.
+    """
+    data = plan.plan(conn, now, tool)
+    for row in data["limits"]:
+        row["users"] = _limit_users(conn, row)
+    return data
+
+
+def _limit_users(conn: sqlite3.Connection, limit: Row) -> Row:
+    condition, families = plan.model_filter(limit["scope"], "c.model")
+    params = dict(families, start=limit["start"], end=limit["resets_at"], machine=None, tool=limit["tool"])
+
+    def top(rows: Iterable[Mapping[str, Any]], *names: str) -> List[Row]:
+        return [dict({name: row[name] for name in names}, cost=row["cost"], share=_ratio(row["cost"], limit["cost"]))
+                for row in rows if row["cost"]][:USERS_LISTED]
+
+    with _Scope(conn, _IN_RANGE, params, condition) as scope:
+        return {
+            "sessions": top(scope.session_rows, "id", "title", "project", "machine"),
+            "tasks": top(_tasks(scope, USERS_LISTED)["rows"], "folder", "branch", "machine"),
+            "agents": top(scope.rows("SELECT t.agent_type, SUM(c.cost) AS cost FROM scope_calls c JOIN threads t "
+                                     "ON t.tool = c.tool AND t.id = c.thread WHERE c.role = 'sub' "
+                                     "GROUP BY t.agent_type ORDER BY 2 DESC"), "agent_type"),
+        }
 
 
 def call_rows(conn: sqlite3.Connection, start: float, end: float, machine: Optional[str] = None,

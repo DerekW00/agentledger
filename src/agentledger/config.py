@@ -62,6 +62,7 @@ class Config:
     full_read_days: int = 1  # every file is read again after this many days; 0: never
     claude_plan_minutes: int = 0  # how often Claude Code is asked for a new plan reading; 0: never
     antigravity_plan_minutes: int = 0  # the same for Antigravity
+    plan_notifications: bool = False  # the dashboard server tells when a limit is tight or about to expire (macOS)
     machines: Dict[str, str] = field(default_factory=dict)
     prices: Dict[str, Dict[str, float]] = field(default_factory=dict)
 
@@ -117,6 +118,7 @@ def load(config_file: Optional[Path] = None) -> Config:
     cfg.full_read_days = max(0, _whole(main.get("full_read_days"), 1))
     cfg.claude_plan_minutes = max(0, _whole(main.get("claude_plan_minutes"), 0))
     cfg.antigravity_plan_minutes = max(0, _whole(main.get("antigravity_plan_minutes"), 0))
+    cfg.plan_notifications = str(main.get("plan_notifications", "no")).strip().lower() in ("yes", "true", "1", "on")
     for section in parser.sections():
         if section.startswith("machine:"):
             name, target = section[len("machine:"):], parser[section].get("ssh", "")

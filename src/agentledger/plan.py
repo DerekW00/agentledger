@@ -11,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -26,6 +27,12 @@ _SAME_WINDOW = 0.02    # two readings are of one window when their ends differ b
 _NEAR = 0.05           # a reading this close to now, or to the end of a window, stands for that moment
 _MIN_ELAPSED = 0.05    # no pace before this part of the window has passed
 PAST_WINDOWS = 8
+TIGHT_AT = 0.9         # a limit is tight from here on, whatever its pace
+EXPIRES_WITHIN = 86400.0
+EXPIRES_FROM = 0.3     # this much unused, or more, is worth a word before it is lost at the reset
+NOTIFY = ("tight", "expiring")
+_NOTIFY_SECONDS = 10.0
+_ORDER = {"expiring": 0, "room": 1, "tight": 2, "unknown": 3}
 _PAST_FROM = 1440      # minutes; there is no list of shorter windows, as there are several of them each day
 
 
@@ -143,14 +150,17 @@ def plan(conn: sqlite3.Connection, now: Optional[float] = None, tool: Optional[s
     Keys: ``limits``: one row per tool and limit, from its newest reading: ``tool``, ``name``, ``scope`` (the model
     family that the limit is for, or None; "Claude and GPT" is for both), ``plan``, ``window_s``, ``start``,
     ``resets_at``, ``ended`` (the window is over and there is no reading of the next one), ``used`` (0 to 1, None when
-    ``ended``), ``read_at``, ``age_s``, ``old`` (the reading is too old to stand for now), ``elapsed`` (part of the
-    window that had passed at the reading), ``at_reset`` (``used`` at the end of the window if the pace stays; None
-    early in a window), ``full_at`` (when that pace reaches the limit, if that is before the reset), ``cost`` and
-    ``unpriced_calls`` (of the calls that the store has in the window). ``past``: one row per window of a day or more
-    that is over, newest first: ``tool``, ``name``, ``scope``, ``plan``, ``window_s``, ``start``, ``resets_at``,
-    ``end`` (the start of the next window when that came before the reset: ``early``), ``used`` (the highest reading),
-    ``at_least`` (no reading near the end, so it can have been more), ``read_at``, ``cost``, ``unpriced_calls``.
-    ``refreshes``: ``last_refreshes``.
+    ``ended``), ``read_at``, ``age_s``, ``old`` (the reading is too old to stand for now, unless there are no
+    ``calls_since``), ``elapsed`` (part of the window that had passed at the reading, or now without ``calls_since``),
+    ``at_reset`` (``used`` at the end of the window if the pace stays; None early in a window), ``full_at`` (when that
+    pace reaches the limit, if that is before the reset), ``cost`` and ``unpriced_calls`` (of the calls that the store
+    has in the window). ``past``: one row per window of a day or more that is over, newest first: ``tool``, ``name``,
+    ``scope``, ``plan``, ``window_s``, ``start``, ``resets_at``, ``end`` (the start of the next window when that came
+    before the reset: ``early``), ``used`` (the highest reading), ``at_least`` (no reading near the end, so it can
+    have been more), ``read_at``, ``cost``, ``unpriced_calls``. ``state``, ``blocked_by`` (the name of the limit that
+    makes this one tight). ``advice``: what to use first at the top: ``tool``, ``name``, ``scope``, ``state``
+    (``expiring``, ``room``, ``tight``, ``unknown``), ``resets_at``, ``window_s``, ``text``. ``reached``: per limit
+    how many (``full``) of its listed past ``windows`` reached 100%. ``refreshes``: ``last_refreshes``.
     """
     now = time.time() if now is None else now
     readings: Dict[tuple, List[sqlite3.Row]] = {}
@@ -169,14 +179,144 @@ def plan(conn: sqlite3.Connection, now: Optional[float] = None, tool: Optional[s
         past += [row for row in reversed(over) if row["used"] > 0 and row["window_s"] >= _PAST_FROM * 60][:PAST_WINDOWS]
     limits.sort(key=lambda row: (row["tool"], row["scope"] or "", row["window_s"]))
     past.sort(key=lambda row: (-row["end"], row["tool"], row["scope"] or ""))
-    return {"limits": limits, "past": past, "refreshes": last_refreshes(conn)}
+    advice = _advice(limits, now)
+    reached: Dict[Tuple[str, str], List[bool]] = {}
+    for row in past:
+        reached.setdefault((row["tool"], row["name"]), []).append(row["used"] >= 1)
+    return {"limits": limits, "advice": advice, "past": past, "refreshes": last_refreshes(conn),
+            "reached": [{"tool": tool_, "name": name, "full": sum(full), "windows": len(full)}
+                        for (tool_, name), full in sorted(reached.items())]}
+
+
+def label(row: Row) -> str:
+    """A short name of a limit. The week is the usual window, so only another one is named."""
+    window = "" if row["window_s"] == 7 * 86400 else ", " + row["name"].split(",")[0]
+    return row["tool"] + (", " + row["scope"] if row["scope"] else "") + window
+
+
+def _advice(limits: List[Row], now: float) -> List[Row]:
+    """The state of each limit, what to use first at the top. The rules are in DESIGN 8.4."""
+    for row in limits:
+        row["state"], row["blocked_by"] = _state(row, now), None
+    tight = [row for row in limits if row["state"] == "tight"]
+    for row in limits:
+        blocker = next((other for other in tight if other is not row and other["tool"] == row["tool"]
+                        and other["scope"] in (None, row["scope"])), None)
+        if blocker is not None and row["state"] in ("room", "expiring"):
+            row["state"], row["blocked_by"] = "tight", blocker["name"]
+    # A short window with room says nothing that its week does not say.
+    listed = [row for row in limits if row["state"] == "tight" or row["window_s"] >= _PAST_FROM * 60]
+
+    def order(row: Row) -> tuple:
+        spare = 1 - (row["used"] if row["at_reset"] is None else row["at_reset"]) if row["state"] == "room" else 0
+        return _ORDER[row["state"]], -spare, row["resets_at"], row["tool"], row["name"]
+
+    return [{"tool": row["tool"], "name": row["name"], "scope": row["scope"], "state": row["state"],
+             "resets_at": row["resets_at"], "window_s": row["window_s"],
+             "label": label(row), "text": _words(row, now)}
+            for row in sorted(listed, key=order)]
+
+
+def _state(row: Row, now: float) -> str:
+    if row["ended"]:
+        return "unknown"
+    if row["used"] >= TIGHT_AT:  # also from an old reading: the use of a window never goes down
+        return "tight"
+    if row["old"] and row["calls_since"]:
+        return "unknown"
+    if (row["at_reset"] or 0) > 1:
+        return "tight"
+    if (row["window_s"] >= _PAST_FROM * 60 and row["resets_at"] - now < EXPIRES_WITHIN
+            and 1 - row["used"] >= EXPIRES_FROM - 1e-9):
+        return "expiring"
+    return "room"
+
+
+def _words(row: Row, now: float) -> str:
+    """What is known about a limit, in one line."""
+    resets = ", resets " + _when(row["resets_at"], now)
+    if row["ended"]:
+        return "the window ended %s, no reading since" % _when(row["resets_at"], now)
+    if row["state"] == "unknown":
+        return "%s used %s, and used since then" % (_percent(row["used"]), _when(row["read_at"], now))
+    if row["used"] >= 1:
+        return "used up" + resets
+    if row["old"] and row["calls_since"]:
+        return "%s used or more%s" % (_percent(row["used"]), resets)
+    if row["blocked_by"]:
+        return "held back by the limit \"%s\"%s" % (row["blocked_by"], resets)
+    if row["full_at"] is not None:
+        return "%s used, runs out about %s%s" % (_percent(row["used"]), _when(row["full_at"], now), resets)
+    age = " (read %s, no calls since)" % _when(row["read_at"], now) if row["old"] else ""
+    return "%s unused%s%s" % (_percent(1 - row["used"]), resets, age)
+
+
+def _percent(part: float) -> str:
+    return "%.0f%%" % (part * 100)
+
+
+def _when(ts: float, now: float) -> str:
+    """A local time: with the word "today", or with the date."""
+    moment = time.localtime(ts)
+    if moment[:3] == time.localtime(now)[:3]:
+        return time.strftime("today %H:%M", moment)
+    return "%s %d %s" % (time.strftime("%b", moment), moment.tm_mday, time.strftime("%H:%M", moment))
+
+
+# ---- notifications -----------------------------------------------------------------------------------------
+
+def notify(conn: sqlite3.Connection, now: Optional[float] = None,
+           show: Optional[Callable[[str, str], bool]] = None) -> int:
+    """Show a notification for each limit that is tight or expiring, once per window and state. Return how many.
+
+    ``show`` gets a title and a text and returns False when it could not show them; the next call then tries again.
+    """
+    now = time.time() if now is None else now
+    row = conn.execute("SELECT value FROM meta WHERE key = 'plan_notified'").fetchone()
+    try:
+        # A window that is over needs no memory.
+        sent = {key: float(ends) for key, ends in json.loads(row[0]).items() if float(ends) > now} if row else {}
+    except (AttributeError, TypeError, ValueError):
+        sent = {}
+    count = 0
+    for limit in plan(conn, now)["limits"]:
+        if limit["state"] not in NOTIFY or limit["blocked_by"]:
+            continue
+        key = "\n".join((limit["tool"], limit["name"], limit["state"]))
+        if key in sent and abs(sent[key] - limit["resets_at"]) <= _window_room(limit["window_s"]):
+            continue
+        if (show or _show)("%s: %s" % (label(limit), limit["state"]), _words(limit, now)):
+            sent[key] = limit["resets_at"]
+            count += 1
+    if count:
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('plan_notified', ?)", (json.dumps(sent),))
+        conn.commit()
+    return count
+
+
+def _show(title: str, words: str) -> bool:
+    """A macOS notification. The texts are arguments of a fixed script, never a part of it."""
+    if sys.platform != "darwin":
+        return False
+    script = ("on run argv", "display notification (item 2 of argv) with title (item 1 of argv)", "end run")
+    try:
+        return subprocess.run(["/usr/bin/osascript", *(part for line in script for part in ("-e", line)),
+                               "agentledger, " + title, words], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=_NOTIFY_SECONDS).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _window_room(window_s: float) -> float:
+    """How far apart two ends can be that are still of one window."""
+    return max(300.0, window_s * _SAME_WINDOW)
 
 
 def _windows(rows: List[sqlite3.Row]) -> List[List[sqlite3.Row]]:
     """The readings of one limit, one list per window, in the order of the newest reading of each."""
     windows: List[List[sqlite3.Row]] = []
     for row in rows:
-        room = max(300.0, row["window_min"] * 60.0 * _SAME_WINDOW)
+        room = _window_room(row["window_min"] * 60.0)
         same = next((window for window in reversed(windows)
                      if abs(window[-1]["resets_at"] - row["resets_at"]) <= room), None)
         if same is None:
@@ -190,14 +330,19 @@ def _start(window: List[sqlite3.Row]) -> float:
     return window[-1]["resets_at"] - window[-1]["window_min"] * 60.0
 
 
+def model_filter(scope: Optional[str], column: str) -> Tuple[str, Dict[str, str]]:
+    """The SQL condition for the calls that count for a limit with this ``scope``, and its parameters."""
+    families = {"family%d" % index: part for index, part in enumerate((scope or "").lower().split(" and "))}
+    return "(%s)" % " OR ".join("instr(lower(%s), :%s) > 0" % (column, name) for name in families), families
+
+
 def _base(conn: sqlite3.Connection, window: List[sqlite3.Row], end: float) -> Row:
     last = window[-1]
     start = _start(window)
-    families = (last["scope"] or "").lower().split(" and ")
-    cost = conn.execute(
-        "SELECT total(cost), count(*) - count(cost) FROM calls WHERE tool = ? AND ts >= ? AND ts < ? AND (%s)"
-        % " OR ".join(["instr(lower(model), ?) > 0"] * len(families)),
-        (last["tool"], start, end, *families)).fetchone()
+    of_limit, families = model_filter(last["scope"], "model")
+    cost = conn.execute("SELECT total(cost), count(*) - count(cost) FROM calls WHERE tool = :tool AND ts >= :start "
+                        "AND ts < :end AND " + of_limit,
+                        dict(families, tool=last["tool"], start=start, end=end)).fetchone()
     return {"tool": last["tool"], "name": last["name"], "scope": last["scope"], "plan": last["plan"],
             "window_s": last["window_min"] * 60.0, "start": start, "resets_at": last["resets_at"],
             "read_at": last["ts"], "cost": cost[0], "unpriced_calls": cost[1]}
@@ -206,13 +351,18 @@ def _base(conn: sqlite3.Connection, window: List[sqlite3.Row], end: float) -> Ro
 def _current(conn: sqlite3.Connection, window: List[sqlite3.Row], now: float) -> Row:
     row = _base(conn, window, window[-1]["resets_at"])
     used, length = window[-1]["used"] / 100.0, row["window_s"]
-    elapsed = min(1.0, max(0.0, (row["read_at"] - row["start"]) / length))
+    of_limit, families = model_filter(row["scope"], "model")
+    since = conn.execute("SELECT count(*) FROM calls WHERE tool = :tool AND ts > :read_at AND " + of_limit,
+                         dict(families, tool=row["tool"], read_at=row["read_at"])).fetchone()[0]
+    # Without a call since the reading it still holds, so the pace is the one up to now.
+    known_at = row["read_at"] if since else max(row["read_at"], now)
+    elapsed = min(1.0, max(0.0, (known_at - row["start"]) / length))
     ended = row["resets_at"] <= now
     paced = not ended and elapsed >= _MIN_ELAPSED
     at_reset = used / elapsed if paced else None
     age = max(0.0, now - row["read_at"])
-    return dict(row, ended=ended, used=None if ended else used, age_s=age, old=age > length * _NEAR, elapsed=elapsed,
-                at_reset=at_reset, full_at=row["start"] + length * elapsed / used
+    return dict(row, ended=ended, used=None if ended else used, age_s=age, old=age > length * _NEAR, calls_since=since,
+                elapsed=elapsed, at_reset=at_reset, full_at=row["start"] + length * elapsed / used
                 if at_reset is not None and at_reset > 1 and used < 1 else None)
 
 

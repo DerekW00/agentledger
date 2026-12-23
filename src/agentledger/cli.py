@@ -213,6 +213,22 @@ def _print_overview(out: Printer, data: Row) -> None:
     out.cost_note(data["unpriced"])
 
 
+ADVICE = {"expiring": "Use first", "room": "Room", "tight": "Tight", "unknown": "Not known"}
+
+
+def _print_advice(out: Printer, data: Row) -> None:
+    if not data["advice"]:
+        return
+    names = [row["label"] for row in data["advice"]]
+    width = max(map(len, names))
+    last, lines = None, []
+    for row, name in zip(data["advice"], names):
+        lines.append("%-9s  %s  %s" % ("" if row["state"] == last else ADVICE[row["state"]], text(name).ljust(width),
+                                       text(row["text"])))
+        last = row["state"]
+    out.block(lines)
+
+
 def _print_limits(out: Printer, data: Row) -> None:
     def used(row: Row) -> str:
         return "ended" if row["ended"] else percent(row["used"])
@@ -224,7 +240,20 @@ def _print_limits(out: Printer, data: Row) -> None:
     ], data["limits"])
 
 
+def _print_users(out: Printer, limit: Row) -> None:
+    users = limit["users"]
+    rows = ([dict(row, kind="session", what=row["title"] or row["id"]) for row in users["sessions"]]
+            + [dict(row, kind="task", what=" ".join(filter(None, (row["folder"] or "no folder", row["branch"]))))
+               for row in users["tasks"]]
+            + [dict(row, kind="agent type", what=row["agent_type"] or "unknown", machine="")
+               for row in users["agents"]])
+    out.table("What used %s, %s" % (limit["tool"], limit["name"]), [
+        Col("kind", "kind"), Col("what", "what"), Col("machine", "machine", extra=True), Col("cost", "cost", money),
+        Col("share", "share", percent)], rows)
+
+
 def _print_plan(out: Printer, data: Row) -> None:
+    _print_advice(out, data)
     _print_limits(out, data)
     out.table("Past windows", [
         Col("tool", "tool"), Col("limit", "name"), Col("from", "start", clock), Col("to", "end", clock),
@@ -232,6 +261,12 @@ def _print_plan(out: Printer, data: Row) -> None:
         Col("reset", lambda row: "early" if row["early"] else "on time", str, extra=True),
         Col("last reading", "read_at", clock, extra=True), Col("API value", "cost", money, extra=True),
     ], data["past"])
+    if data["reached"]:
+        out.block(["%s, %s: reached 100%% in %d of the last %d window%s" % (
+            row["tool"], text(row["name"]), row["full"], row["windows"], "" if row["windows"] == 1 else "s")
+            for row in data["reached"]])
+    for limit in data["limits"]:
+        _print_users(out, limit)
     failed = [row for row in data["refreshes"] if row["error"]]
     if failed:
         out.block(["No new reading of %s: %s" % (row["tool"], text(row["error"])) for row in failed])
@@ -681,13 +716,15 @@ def _cmd_overview(args: argparse.Namespace) -> int:
         _print_json(data)
     else:
         out = Printer()
-        _print_limits(out, plan.plan(conn, tool=args.tool))
+        limits = plan.plan(conn, tool=args.tool)
+        _print_advice(out, limits)
+        _print_limits(out, limits)
         _print_overview(out, data)
     return 0
 
 
 def _cmd_plan(args: argparse.Namespace) -> int:
-    data = plan.plan(_open_store(args), tool=args.tool)
+    data = reports.plan_limits(_open_store(args), tool=args.tool)
     if args.json:
         _print_json(data)
     else:
