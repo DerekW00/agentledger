@@ -864,6 +864,14 @@ def _cmd_prices_set(args: argparse.Namespace) -> int:
                          {"p": args.prefix}).fetchone()[0]
     print("Price of %s: input %s, output %s (USD per million tokens). Stored calls with such a model id: %s." % (
         text(args.prefix), rate(args.input), rate(args.output), number(calls)))
+    if prices.TIER_MARK not in args.prefix:
+        tiered = conn.execute("SELECT model, COUNT(*) FROM calls WHERE substr(model, 1, length(:p)) = :p "
+                              "AND instr(model, :mark) > 0 GROUP BY model ORDER BY model",
+                              {"p": args.prefix, "mark": prices.TIER_MARK}).fetchall()
+        if tiered:
+            print('Not used for %s: a model id with "%s" needs its own price.' % (
+                ", ".join("%s (%s %s)" % (text(model), number(count), "call" if count == 1 else "calls")
+                          for model, count in tiered), prices.TIER_MARK))
     if assumed:
         print("Not given: %s." % "; ".join(assumed))
     if not applied:

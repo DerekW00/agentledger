@@ -496,6 +496,21 @@ class PricesCommandTest(CliCase):
         self.assertNotIn("A sync is running.", self.ok(*rates))
         self.assertEqual(self.cost(), 3.0)
 
+    def test_set_names_the_tiered_models_that_the_price_is_not_used_for(self):
+        for model in ["mystery-1", "mystery-1-b-tiered", "other-tiered"] + ["mystery-1-a-tiered"] * 2:
+            rows.call(self.conn, ts=self.now - 60, model=model, cost=None)
+        out = self.ok("prices", "set", "mystery-1", "--input", "3", "--output", "9")
+        self.assertEqual(out.splitlines()[1],
+                         "Not used for mystery-1-a-tiered (2 calls), mystery-1-b-tiered (1 call): "
+                         'a model id with "-tiered" needs its own price.')
+        self.assertNotIn("Not used", self.ok("prices", "set", "mystery-1-a-tiered", "--input", "1", "--output", "2"))
+
+    def test_set_takes_the_prefix_literally_when_it_names_the_tiered_models(self):
+        for model in ("a_%-tiered", "axy-tiered"):
+            rows.call(self.conn, ts=self.now - 60, model=model, cost=None)
+        out = self.ok("prices", "set", "a_%", "--input", "3", "--output", "9")
+        self.assertIn('\nNot used for a_%-tiered (1 call): a model id', out)
+
     def test_every_rate_reaches_the_config(self):
         out = self.ok("prices", "set", "m", "--input", "1", "--output", "2", "--cache-read", "3", "--cache-write", "4",
                       "--cache-write-1h", "5", "--long-over", "6", "--long-in-mult", "7", "--long-out-mult", "8",
