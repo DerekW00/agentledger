@@ -777,6 +777,27 @@ class EfficiencyTest(ReportCase):
         first = self.efficiency()["first_request"]
         self.assertEqual((first["runs"], first["median"], first["p90"]), (3, 200, 520))
 
+    def test_first_request_of_main_sessions_per_machine_and_tool(self):
+        self.assertEqual(self.efficiency()["first_request_main"], [])
+        rows.thread(self.conn, "main-1")
+        rows.call(self.conn, thread="main-1", ts=NOW - 100, in_tok=10, cr_tok=20, cw_tok=30, cw1h_tok=40)
+        rows.call(self.conn, thread="main-1", ts=NOW - 50, in_tok=10 ** 6)
+        rows.call(self.conn, thread="not-in-threads", in_tok=300)
+        rows.call(self.conn, thread="main-2", tool="codex", in_tok=700)
+        rows.call(self.conn, thread="main-3", machine="buildbox", in_tok=500)
+        rows.agent(self.conn, "agent-1")
+        rows.call(self.conn, thread="agent-1", in_tok=10 ** 6)
+        self.assertEqual(self.efficiency()["first_request_main"], [
+            {"machine": "buildbox", "tool": "claude", "sessions": 1, "median": 500, "p90": 500},
+            {"machine": "laptop", "tool": "claude", "sessions": 2, "median": 200, "p90": 280},
+            {"machine": "laptop", "tool": "codex", "sessions": 1, "median": 700, "p90": 700},
+        ])
+
+    def test_a_main_session_that_began_before_the_range_has_no_first_request(self):
+        rows.call(self.conn, ts=START - 60, in_tok=100)
+        rows.call(self.conn, ts=START + 60, in_tok=10 ** 5)
+        self.assertEqual(self.efficiency()["first_request_main"], [])
+
     def test_top_calls_are_the_most_expensive(self):
         for cost in range(25):
             rows.call(self.conn, cost=float(cost))

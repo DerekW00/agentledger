@@ -536,6 +536,9 @@ def _print_efficiency(out: Printer, data: Row) -> None:
     first = data["first_request"]
     out.table("First request of agent runs", [Col("runs", "runs", number), Col("median", "median", tokens),
                                               Col("p90", "p90", tokens)], [first] if first["runs"] else [])
+    out.table("First request of main sessions", [
+        Col("machine", "machine"), Col("tool", "tool"), Col("sessions", "sessions", number),
+        Col("median", "median", tokens), Col("p90", "p90", tokens)], data["first_request_main"])
     out.table("Thinking", [
         Col("model", "model"), Col("output", "out_tok", tokens), Col("thinking", "think_tok", tokens),
         Col("share", "think_share", percent)], data["thinking"])

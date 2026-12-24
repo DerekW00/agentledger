@@ -1549,6 +1549,19 @@ def _top_calls(scope: _Scope) -> List[Row]:
     return [dict(row, title=scope.session_fact(row["tool"], row["session"], "title")) for row in rows]
 
 
+def _first_request_main(scope: _Scope) -> List[Row]:
+    sizes: Dict[Key, List[int]] = defaultdict(list)
+    for row in scope.rows("""
+            SELECT machine, tool, ctx FROM scope_calls WHERE (tool, id) IN (
+              SELECT m.tool, (SELECT c.id FROM calls c INDEXED BY calls_thread_ts
+                              WHERE c.tool = m.tool AND c.thread = m.thread
+                              ORDER BY c.ts IS NULL, c.ts, c.id LIMIT 1)
+              FROM (SELECT DISTINCT tool, thread FROM scope_calls WHERE role = 'main') m)"""):
+        sizes[row["machine"], row["tool"]].append(row["ctx"])
+    return [{"machine": machine, "tool": tool, "sessions": len(found), "median": percentile(found, 0.5),
+             "p90": percentile(found, 0.9)} for (machine, tool), found in sorted(sizes.items())]
+
+
 def _efficiency(scope: _Scope) -> Row:
     scope.need_rates()
     first = [run["first_ctx"] for run in scope.agent_runs]
@@ -1559,6 +1572,7 @@ def _efficiency(scope: _Scope) -> Row:
         "cache": _cache_rows(scope), "cost_by_class": _cost_by_class(scope), "rebuilds": _rebuilds(scope),
         "context": _context(scope),
         "first_request": {"runs": len(first), "median": percentile(first, 0.5), "p90": percentile(first, 0.9)},
+        "first_request_main": _first_request_main(scope),
         "thinking": sorted(thinking, key=lambda row: -row["out_tok"]), "top_calls": _top_calls(scope),
         "unpriced": _unpriced(scope.cube),
     }
@@ -1574,8 +1588,9 @@ def efficiency(conn: sqlite3.Connection, start: float, end: float, machine: Opti
     ``tokens``, ``extra_cost``, ``unpriced``: the rebuilds whose call has no price, which are not in the extra cost;
     ``largest``: the 20 with the highest extra cost); ``context`` (``buckets``:
     ``key``, ``calls``, ``cost``, ``unpriced_calls``, ``share``; ``ctx_avg`` per ``tool`` and ``role``);
-    ``first_request`` of agent runs (``runs``, ``median``, ``p90``); ``thinking`` per ``tool`` and ``model``;
-    ``top_calls`` (20); ``unpriced``.
+    ``first_request`` of agent runs (``runs``, ``median``, ``p90``); ``first_request_main`` of main sessions per
+    ``machine`` and ``tool`` (``sessions``, ``median``, ``p90``; only sessions whose first call is in the range
+    count); ``thinking`` per ``tool`` and ``model``; ``top_calls`` (20); ``unpriced``.
     """
     with _range_scope(conn, start, end, machine, tool) as scope:
         return _efficiency(scope)

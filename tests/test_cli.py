@@ -162,6 +162,13 @@ class ReportCommandTest(CliCase):
         self.assertNotIn("claude", self.ok("plan", "--no-sync", "--tool", "codex").split("No new")[0])
         self.assertEqual(json.loads(self.ok("plan", "--no-sync", "--json"))["limits"][1]["used"], 0.4)
 
+    def test_efficiency_shows_the_first_request_of_main_sessions(self):
+        self.fill()
+        lines = self.ok("efficiency", "--no-sync").splitlines()
+        start = lines.index("First request of main sessions")
+        self.assertEqual([line.split() for line in lines[start + 1:start + 3]],
+                         [["machine", "tool", "sessions", "median", "p90"], ["laptop", "claude", "1", "100", "100"]])
+
     def test_tables_fit_the_terminal(self):
         self.fill()
         with mock.patch.dict(os.environ, {"COLUMNS": "80"}):
