@@ -222,7 +222,6 @@ footer { max-width: 1600px; margin: 0 auto; padding: 0 24px 32px; color: var(--m
   footer { padding: 0 12px 24px; }
   .card { padding: 12px; }
   .tiles { grid-template-columns: minmax(0, 1fr); }
-  .chart { padding-right: 0; }
   .segments button { padding: 4px 7px; font-size: 13px; }
   .chip { white-space: normal; border-radius: 12px; overflow-wrap: anywhere; }
   .figures { grid-template-columns: minmax(0, 1fr); }
@@ -1719,6 +1718,7 @@ function build() {
   for (const node of document.querySelectorAll(".live")) node.hidden = !LIVE;
   byId("state").classList.toggle("sr", LIVE); // the header must not change its height while data loads
   new ResizeObserver(measureHeader).observe(byId("header"));
+  new ResizeObserver(() => fitDayLabels(byId("main"))).observe(byId("main")); // before the narrower page is painted
 }
 
 /** The part of the window that the header covers. In a narrow window it scrolls away with the page. */
