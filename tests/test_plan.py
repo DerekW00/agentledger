@@ -337,21 +337,6 @@ class NotifyTest(PlanCase):
             with self.subTest(value=value):
                 self.assertEqual(self.notify(), 1)
 
-    def test_texts_are_arguments_and_never_script(self):
-        with mock.patch.object(plan.sys, "platform", "darwin"), mock.patch.object(plan.subprocess, "run") as run:
-            run.return_value.returncode = 0
-            self.assertTrue(plan._show('a" & quit', "b"))
-            given = run.call_args[0][0]
-            self.assertEqual(given[-2:], ['agentledger, a" & quit', "b"])
-            self.assertNotIn("quit", " ".join(given[:-2]))
-            self.assertTrue(plan._show("a\0b", "c\x1b"))
-            self.assertEqual(run.call_args[0][0][-2:], ["agentledger, ab", "c"])
-            run.side_effect = OSError
-            self.assertFalse(plan._show("a", "b"))
-        with mock.patch.object(plan.sys, "platform", "linux"), mock.patch.object(plan.subprocess, "run") as run:
-            self.assertFalse(plan._show("a", "b"))
-            run.assert_not_called()
-
 
 @unittest.skipUnless(os.name == "posix", "needs a POSIX shell")
 class RefreshTest(PlanCase):

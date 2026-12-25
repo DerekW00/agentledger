@@ -210,7 +210,9 @@ At the top of the page and of `agentledger`, a short list says what to use now:
 
 "What used it" on each limit lists the sessions, tasks and agent types that cost most in that window. With
 `plan_notifications = yes` the dashboard server shows a macOS notification when a limit gets a fast pace, becomes
-tight or resets soon, once each per window. macOS shows it under the name "Script Editor". It is off by default.
+tight or resets soon, once each per window. A click on it opens
+the dashboard. The first one makes a small app, `agentledger.app`, next to the store, and macOS asks once if
+"agentledger" may send notifications: allow it. It is off by default.
 
 A limit belongs to an account, so the readings of all machines go together: use one account per tool. The percent is
 the provider's own figure. It also counts use that is in no transcript, such as chat in the Claude app, so it can

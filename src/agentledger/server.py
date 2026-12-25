@@ -16,6 +16,7 @@ import signal
 import socket
 import socketserver
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -26,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 from urllib.parse import parse_qs, urlsplit
 
-from . import config, plan, reports, store, sync
+from . import config, notifier, plan, reports, store, sync
 
 HOST = "127.0.0.1"
 DEFAULT_DAYS = 7
@@ -92,6 +93,7 @@ class Syncer:
         self._db_file = db_file
         self._cfg = cfg
         self._sync_fn = sync_fn
+        self.page = ""  # what a click on a notification opens; the server knows it once it has its port
         self._lock = threading.Lock()
         self._idle = threading.Event()
         self._idle.set()
@@ -177,7 +179,7 @@ class Syncer:
             with closing(store.connect(self._db_file)) as conn:
                 found = (self._sync_fn or sync.sync)(conn, cfg, only=only)
                 if cfg.plan_notifications:
-                    self._guarded(lambda: plan.notify(conn), default=0)
+                    self._guarded(lambda: plan.notify(conn, None, self._show), default=0)
             results = [{"machine": row.machine, "ok": row.ok, "status": row.status, "records": row.records,
                         "seconds": row.seconds, "notes": list(getattr(row, "notes", ()))} for row in found]
         except Exception as caught:  # a sync that fails must never stop the server
@@ -189,6 +191,13 @@ class Syncer:
             if scope == "all":
                 self._last_all = now
             self._idle.set()
+
+    def _show(self, title: str, words: str) -> bool:
+        try:
+            return notifier.show(title, words, self.page)
+        except (OSError, subprocess.SubprocessError) as caught:  # one that fails must not undo the memory of others
+            _complain("notification failed: " + _one_line(caught))
+            return False
 
     @staticmethod
     def _guarded(action: Callable[[], Any], default: Any) -> Any:
@@ -208,6 +217,7 @@ class _Server(ThreadingHTTPServer):
         self.stop_timer = threading.Event()
         super().__init__((HOST, port), _Handler)
         port = self.server_address[1]
+        syncer.page = "http://%s:%d/#plan" % (HOST, port)
         self.hosts = frozenset("%s:%d" % (name, port) for name in (HOST, "localhost", "[::1]"))
 
     def server_bind(self) -> None:

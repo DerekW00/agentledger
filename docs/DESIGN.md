@@ -396,7 +396,7 @@ Each plan limit has one state. The page, the terminal and the notifications all 
 - Without a call after a reading the reading still holds, and the pace is the one up to now. With calls after it, the pace is the one up to the reading.
 - Order: expiring (nearest reset first), room (most unused at the reset first), fast, tight, unknown. A window shorter than a day is listed only when it is fast or tight.
 - *What used it*: the five sessions, tasks and agent types with the highest cost in the window of a limit, for the models of that limit only, with their share of that cost. There is no plan percent per session: in real data 1% of a plan was worth amounts of API cost that differ by a factor of four between windows, so such a figure would look exact and be wrong.
-- *Notifications* (`plan_notifications = yes`, off by default, macOS only): after a sync, the dashboard server runs `osascript` for each limit that is fast, tight or expiring, once per limit, window and state. The table `meta` remembers what was shown. The texts are arguments of a fixed script. A limit that is tight only because another one is gives none. A fast pace and 90% are two warnings. The use is as new as the last reading, so a limit that fills faster than its reading interval is reported late.
+- *Notifications* (`plan_notifications = yes`, off by default, macOS only): after a sync, the dashboard server shows one for each limit that is fast, tight or expiring, once per limit, window and state. The table `meta` remembers what was shown. `notifier.py` sends it through `agentledger.app` in the data folder, because macOS opens the sender on a click and `osascript` sends as Script Editor. The app is an AppleScript that `osacompile` makes on this Mac at the first notification, and again when its script or the port changes. Started with a title and a text it shows them; started with nothing, as a click does, it opens the page. The texts are arguments of the app, never a part of its script. A limit that is tight only because another one is gives none. A fast pace and 90% are two warnings. The use is as new as the last reading, so a limit that fills faster than its reading interval is reported late.
 
 ## 9. Privacy and security
 
@@ -418,7 +418,7 @@ src/agentledger/
   collector.py            self-contained; also sent to remotes
   schema.sql  store.py  config.py  plan.py
   prices.py  prices.json  derive.py  sync.py
-  reports.py  cli.py  server.py  page.html  service.py
+  reports.py  cli.py  server.py  page.html  service.py  notifier.py
 tests/                    unittest; fixtures built by tests/make_fixtures.py
 docs/DESIGN.md
 ```
@@ -535,6 +535,8 @@ service.py     LABEL = "agentledger.dashboard"
                remove(*, agents_dir=None, run=subprocess.run) -> bool
                status(*, agents_dir=None, run=subprocess.run) -> dict
                `agents_dir` and `run` exist for tests: no test runs launchctl.
+
+notifier.py    show(title, words, page) -> bool     a macOS notification that opens `page` on a click
 
 server.py      render_page(data, live=False) -> str        the page with `data` embedded
                render(data, live=False) -> (page, script source)       the same, with the policy source of its script

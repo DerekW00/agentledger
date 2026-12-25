@@ -11,7 +11,6 @@ import re
 import shutil
 import sqlite3
 import subprocess
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -33,7 +32,6 @@ EXPIRES_WITHIN = 86400.0
 EXPIRES_FROM = 0.3     # this much unused, or more, is worth a word before it is lost at the reset
 LABELS = {"expiring": "Resets soon", "room": "OK", "fast": "Fast pace", "tight": "Tight", "unknown": "Not known"}
 NOTIFY = ("fast", "tight", "expiring")
-_NOTIFY_SECONDS = 10.0
 _ORDER = {state: index for index, state in enumerate(LABELS)}
 _SAY_AGE_FROM = 3600.0
 _PAST_FROM = 1440      # minutes; there is no list of shorter windows, as there are several of them each day
@@ -281,8 +279,7 @@ def _when(ts: float, now: float) -> str:
 
 # ---- notifications -----------------------------------------------------------------------------------------
 
-def notify(conn: sqlite3.Connection, now: Optional[float] = None,
-           show: Optional[Callable[[str, str], bool]] = None) -> int:
+def notify(conn: sqlite3.Connection, now: Optional[float], show: Callable[[str, str], bool]) -> int:
     """Show a notification for each limit with a warning (``NOTIFY``), once per window and state. Return how many.
 
     ``show`` gets a title and a text and returns False when it could not show them; the next call then tries again.
@@ -301,27 +298,13 @@ def notify(conn: sqlite3.Connection, now: Optional[float] = None,
         key = "\n".join((limit["tool"], limit["name"], limit["state"]))
         if key in sent and abs(sent[key] - limit["resets_at"]) <= _window_room(limit["window_s"]):
             continue
-        if (show or _show)("%s: %s" % (label(limit), LABELS[limit["state"]].lower()), _words(limit, now)):
+        if show("%s: %s" % (label(limit), LABELS[limit["state"]].lower()), _words(limit, now)):
             sent[key] = limit["resets_at"]
             count += 1
     if count:
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('plan_notified', ?)", (json.dumps(sent),))
         conn.commit()
     return count
-
-
-def _show(title: str, words: str) -> bool:
-    """A macOS notification. The texts are arguments of a fixed script, never a part of it."""
-    if sys.platform != "darwin":
-        return False
-    title, words = ("".join(char for char in part if char.isprintable()) for part in (title, words))
-    script = ("on run argv", "display notification (item 2 of argv) with title (item 1 of argv)", "end run")
-    try:
-        return subprocess.run(["/usr/bin/osascript", *(part for line in script for part in ("-e", line)),
-                               "agentledger, " + title, words], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=_NOTIFY_SECONDS).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
 
 
 def _window_room(window_s: float) -> float:
