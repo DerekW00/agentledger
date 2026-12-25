@@ -777,9 +777,11 @@ class EfficiencyTest(ReportCase):
         first = self.efficiency()["first_request"]
         self.assertEqual((first["runs"], first["median"], first["p90"]), (3, 200, 520))
 
-    def test_first_request_of_main_sessions_per_machine_and_tool(self):
+    def test_first_request_of_main_sessions_per_machine_tool_and_entry(self):
         self.assertEqual(self.efficiency()["first_request_main"], [])
-        rows.thread(self.conn, "main-1")
+        rows.thread(self.conn, "main-1", entry="desktop")
+        rows.thread(self.conn, "main-4", entry="headless")
+        rows.call(self.conn, thread="main-4", in_tok=40)
         rows.call(self.conn, thread="main-1", ts=NOW - 100, in_tok=10, cr_tok=20, cw_tok=30, cw1h_tok=40)
         rows.call(self.conn, thread="main-1", ts=NOW - 50, in_tok=10 ** 6)
         rows.call(self.conn, thread="not-in-threads", in_tok=300)
@@ -788,9 +790,11 @@ class EfficiencyTest(ReportCase):
         rows.agent(self.conn, "agent-1")
         rows.call(self.conn, thread="agent-1", in_tok=10 ** 6)
         self.assertEqual(self.efficiency()["first_request_main"], [
-            {"machine": "buildbox", "tool": "claude", "sessions": 1, "median": 500, "p90": 500},
-            {"machine": "laptop", "tool": "claude", "sessions": 2, "median": 200, "p90": 280},
-            {"machine": "laptop", "tool": "codex", "sessions": 1, "median": 700, "p90": 700},
+            {"machine": "buildbox", "tool": "claude", "entry": None, "sessions": 1, "median": 500, "p90": 500},
+            {"machine": "laptop", "tool": "claude", "entry": None, "sessions": 1, "median": 300, "p90": 300},
+            {"machine": "laptop", "tool": "claude", "entry": "desktop", "sessions": 1, "median": 100, "p90": 100},
+            {"machine": "laptop", "tool": "claude", "entry": "headless", "sessions": 1, "median": 40, "p90": 40},
+            {"machine": "laptop", "tool": "codex", "entry": None, "sessions": 1, "median": 700, "p90": 700},
         ])
 
     def test_a_main_session_that_began_before_the_range_has_no_first_request(self):

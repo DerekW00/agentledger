@@ -167,7 +167,8 @@ class ReportCommandTest(CliCase):
         lines = self.ok("efficiency", "--no-sync").splitlines()
         start = lines.index("First request of main sessions")
         self.assertEqual([line.split() for line in lines[start + 1:start + 3]],
-                         [["machine", "tool", "sessions", "median", "p90"], ["laptop", "claude", "1", "100", "100"]])
+                         [["machine", "tool", "entry", "sessions", "median", "p90"],
+                          ["laptop", "claude", "cli", "1", "100", "100"]])
 
     def test_tables_fit_the_terminal(self):
         self.fill()

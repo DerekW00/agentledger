@@ -1550,16 +1550,18 @@ def _top_calls(scope: _Scope) -> List[Row]:
 
 
 def _first_request_main(scope: _Scope) -> List[Row]:
-    sizes: Dict[Key, List[int]] = defaultdict(list)
+    sizes: Dict[Tuple[str, str, str], List[int]] = defaultdict(list)
     for row in scope.rows("""
-            SELECT machine, tool, ctx FROM scope_calls WHERE (tool, id) IN (
+            SELECT machine, tool, session, ctx FROM scope_calls WHERE (tool, id) IN (
               SELECT m.tool, (SELECT c.id FROM calls c INDEXED BY calls_thread_ts
                               WHERE c.tool = m.tool AND c.thread = m.thread
                               ORDER BY c.ts IS NULL, c.ts, c.id LIMIT 1)
               FROM (SELECT DISTINCT tool, thread FROM scope_calls WHERE role = 'main') m)"""):
-        sizes[row["machine"], row["tool"]].append(row["ctx"])
-    return [{"machine": machine, "tool": tool, "sessions": len(found), "median": percentile(found, 0.5),
-             "p90": percentile(found, 0.9)} for (machine, tool), found in sorted(sizes.items())]
+        entry = scope.session_fact(row["tool"], row["session"], "entry")
+        sizes[row["machine"], row["tool"], entry or ""].append(row["ctx"])
+    return [{"machine": machine, "tool": tool, "entry": entry or None, "sessions": len(found),
+             "median": percentile(found, 0.5), "p90": percentile(found, 0.9)}
+            for (machine, tool, entry), found in sorted(sizes.items())]
 
 
 def _efficiency(scope: _Scope) -> Row:
@@ -1589,8 +1591,8 @@ def efficiency(conn: sqlite3.Connection, start: float, end: float, machine: Opti
     ``largest``: the 20 with the highest extra cost); ``context`` (``buckets``:
     ``key``, ``calls``, ``cost``, ``unpriced_calls``, ``share``; ``ctx_avg`` per ``tool`` and ``role``);
     ``first_request`` of agent runs (``runs``, ``median``, ``p90``); ``first_request_main`` of main sessions per
-    ``machine`` and ``tool`` (``sessions``, ``median``, ``p90``; only sessions whose first call is in the range
-    count); ``thinking`` per ``tool`` and ``model``; ``top_calls`` (20); ``unpriced``.
+    ``machine``, ``tool`` and ``entry`` (``sessions``, ``median``, ``p90``; only sessions whose first call is in the
+    range count); ``thinking`` per ``tool`` and ``model``; ``top_calls`` (20); ``unpriced``.
     """
     with _range_scope(conn, start, end, machine, tool) as scope:
         return _efficiency(scope)
