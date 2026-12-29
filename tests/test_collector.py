@@ -1053,6 +1053,66 @@ class AntigravityAgentsTest(TempHome):
         self.assertEqual([(r["agent_type"], r["label"]) for r in spawns],
                          [("research", "Old parser reader"), ("research", "New parser reader")])
 
+    def test_batched_subagents_in_one_tool_call(self):
+        self.a.model(1, 1, 10, 0, 5, tool_calls=[{
+            "name": "invoke_subagent",
+            "args": {
+                "Subagents": [
+                    {"TypeName": "research", "Role": "First reader", "Model": "flash", "Prompt": "secret"},
+                    {"TypeName": "self", "Role": "Second reader", "Model": "inherit"},
+                ],
+                "toolSummary": "Run two",
+            },
+        }])
+        self.a.created(2, 2, self.A)
+        self.a.created(3, 3, self.B)
+        spawns = pick(self.read(), "spawn")
+        self.assertEqual([fields(r, "id agent_type label req_model child") for r in spawns], [
+            {"id": "c1:1:0", "agent_type": "research", "label": "First reader", "req_model": "flash", "child": self.A},
+            {"id": "c1:1:1", "agent_type": "self", "label": "Second reader", "req_model": "inherit", "child": self.B},
+        ])
+
+    def test_several_created_agents_in_one_tool_result(self):
+        repeated = ("Created the following subagent:\n%s\nCreated the following subagent:\n%s" % (
+            json.dumps({"conversationId": self.A}), json.dumps({"conversationId": self.B})))
+        listed = ("Created the following subagents:\n" + json.dumps([
+            {"conversationId": self.A}, {"conversationId": self.B}]))
+        bad_first = ("Created the following subagents:\n" + json.dumps([
+            {"conversationId": "not-a-uuid"}, {"conversationId": self.B}]))
+        bad_repeated = ("Created the following subagent:\n{\"conversationId\": 5}\n"
+                        "Created the following subagent:\n" + json.dumps({"conversationId": self.B}))
+        for name, content, expected in (
+            ("repeated blocks", repeated, {"one": self.A, "two": self.B}),
+            ("bracketed list", listed, {"one": self.A, "two": self.B}),
+            ("malformed entry in list", bad_first, {"one": None, "two": self.B}),
+            ("malformed repeated block", bad_repeated, {"one": None, "two": self.B}),
+        ):
+            with self.subTest(name):
+                self.a = fx.Antigravity()
+                self.invoke(1, "one", "two")
+                self.a.add(2, 2, "GENERIC", "MODEL", content=content)
+                self.assertEqual(self.children(), expected)
+
+    def test_failed_batched_call_closes_its_spawns_only_when_no_other_tool_ran(self):
+        self.a.model(1, 1, 10, 0, 5, tool_calls=[{
+            "name": "invoke_subagent",
+            "args": {"Subagents": [{"Role": "one"}, {"Role": "two"}]},
+        }])
+        self.a.add(2, 2, "GENERIC", "MODEL", "ERROR", content="")
+        self.invoke(4, "three")
+        self.a.created(5, 5, self.A)
+        self.assertEqual(self.children(), {"one": None, "two": None, "three": self.A})
+
+        self.a = fx.Antigravity()
+        self.a.model(1, 1, 10, 0, 5, tool_calls=[
+            {"name": "invoke_subagent", "args": {"Subagents": [{"Role": "one"}, {"Role": "two"}]}},
+            {"name": "view_file", "args": {}},
+        ])
+        self.a.add(2, 2, "GENERIC", "MODEL", "ERROR", content="")
+        self.a.created(3, 3, self.A)
+        self.a.created(4, 4, self.B)
+        self.assertEqual(self.children(), {"one": self.A, "two": self.B})
+
     def test_long_content_takes_linear_time(self):
         words = "Created the following subagent:"
         texts = [(unit * (200000 // len(unit) + 1))[:200000] for unit in (
