@@ -600,6 +600,12 @@ class FileStoreTest(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()[0], version)
                 conn.close()
 
+    def test_old_sqlite_is_refused(self):
+        with mock.patch.object(store.sqlite3, "sqlite_version_info", (3, 36, 0)), \
+                mock.patch.object(store.sqlite3, "sqlite_version", "3.36.0"):
+            with self.assertRaisesRegex(sqlite3.DatabaseError, r"3\.37"):
+                store.connect(":memory:")
+
 
 if __name__ == "__main__":
     unittest.main()

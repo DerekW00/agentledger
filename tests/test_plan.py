@@ -179,6 +179,13 @@ class PlanTest(PlanCase):
                           ("codex", "weekly"): (0.0, 0)})
         self.assertEqual({r["tool"] for r in plan.plan(self.conn, NOW, tool="codex")["limits"]}, {"codex"})
 
+    def test_whole_tool_limit_counts_calls_without_a_model(self):
+        rows.call(self.conn, ts=NOW - 10, model=None, cost=None, tool="codex")
+        self.add(reading(10, NOW - 60, tool="codex"), reading(10, NOW - 60, tool="codex", scope="Spark"))
+        by_name = {row["name"]: row for row in plan.plan(self.conn, NOW)["limits"]}
+        self.assertEqual((by_name["weekly"]["unpriced_calls"], by_name["weekly"]["calls_since"]), (1, 1))
+        self.assertEqual((by_name["weekly, Spark"]["unpriced_calls"], by_name["weekly, Spark"]["calls_since"]), (0, 0))
+
 
 class AdviceTest(PlanCase):
     """The rules of DESIGN 8.4, each with its border."""

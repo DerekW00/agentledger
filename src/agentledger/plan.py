@@ -332,6 +332,8 @@ def _start(window: List[sqlite3.Row]) -> float:
 
 def model_filter(scope: Optional[str], column: str) -> Tuple[str, Dict[str, str]]:
     """The SQL condition for the calls that count for a limit with this ``scope``, and its parameters."""
+    if not scope:
+        return "1 = 1", {}
     families = {"family%d" % index: part for index, part in enumerate((scope or "").lower().split(" and "))}
     return "(%s)" % " OR ".join("instr(lower(%s), :%s) > 0" % (column, name) for name in families), families
 

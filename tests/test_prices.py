@@ -118,6 +118,15 @@ class OverrideTest(PricesCase):
         prices.load_prices(self.conn)
         self.assertEqual((self.rows(), self.prices_hash()), (built_in, built_in_hash))
 
+    def test_unchanged_prices_are_not_written_again(self):
+        before = self.conn.total_changes
+        prices.load_prices(self.conn)
+        self.assertEqual(self.conn.total_changes, before)
+        self.conn.execute("DELETE FROM prices WHERE pattern = 'claude-opus-5-6'")
+        self.conn.commit()
+        prices.load_prices(self.conn)
+        self.assertEqual(len(self.rows()), len(BuiltInTableTest.EXPECTED))
+
     def test_invalid_overrides_raise_and_leave_the_table(self):
         before = self.rows()
         invalid = {

@@ -1659,7 +1659,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 sys.stdout.flush()
     except BrokenPipeError:
         # The reader is gone. Point stdout at nothing, or the interpreter fails when it flushes at exit.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        null = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(null, sys.stdout.fileno())
+        finally:
+            os.close(null)
     return 0
 
 
