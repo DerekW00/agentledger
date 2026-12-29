@@ -2,38 +2,46 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   tests:
+    name: ${{ matrix.os }}, Python ${{ matrix.python-version }}${{ matrix.without-zstd && ', no zstd' || '' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # setup-python has no 3.9 for Ubuntu 26.04 (ubuntu-latest) or for macOS on arm64 (macos-latest).
+          - os: ubuntu-24.04
             python-version: "3.9"
-            zstd: false
-          - os: ubuntu-latest
-            python-version: "3.12"
-            zstd: false
+            without-zstd: true
           - os: ubuntu-latest
             python-version: "3.13"
-            zstd: true
-          - os: macos-latest
+          - os: ubuntu-latest
+            python-version: "3.14"
+          - os: macos-15-intel
             python-version: "3.9"
-            zstd: false
           - os: macos-latest
             python-version: "3.12"
-            zstd: false
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install zstd
-        if: matrix.zstd
-        run: sudo apt-get update && sudo apt-get install -y zstd
+      - name: Remove the zstd that the runner image ships
+        if: matrix.without-zstd
+        run: |
+          while program="$(command -v zstd)"; do sudo rm "$program"; hash -r; done
+          ! command -v zstd
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
       - name: Install and smoke test CLI

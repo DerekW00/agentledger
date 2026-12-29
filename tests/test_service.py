@@ -68,6 +68,9 @@ class ServiceCase(unittest.TestCase):
                         mock.patch("agentledger.service.sys.platform", "darwin")):
             patcher.start()
             self.addCleanup(patcher.stop)
+        for name in service.FOLDER_VARIABLES:
+            if name != "AGENTLEDGER_HOME":
+                os.environ.pop(name, None)
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
