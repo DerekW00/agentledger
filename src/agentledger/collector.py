@@ -285,10 +285,10 @@ def _zstd_lines(path: str) -> Iterator[bytes]:
             with zstandard.ZstdDecompressor().stream_reader(source, read_across_frames=True) as reader:
                 yield from io.BufferedReader(reader)
         return
-    program = _zstd_program()
-    if program is None:
-        raise Skip("no zstd")
     with _open_regular(path) as source:
+        program = _zstd_program()
+        if program is None:
+            raise Skip("no zstd")
         process = subprocess.Popen([program, "-dcq"], stdin=source, stdout=subprocess.PIPE,
                                    stderr=subprocess.DEVNULL)
     try:

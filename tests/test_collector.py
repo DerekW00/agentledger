@@ -1278,6 +1278,16 @@ class RegularFileTest(TempHome):
         self.check_skipped(self.records_in_time(), self.places())
 
     @needs_links
+    def test_a_link_with_zst_name_is_skipped_as_not_regular_without_zstd(self):
+        path = self.places()[2]
+        source = fx.write_lines(os.path.join(self.home, "elsewhere", "rollout.jsonl"), fx._codex_main())
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        os.symlink(source, path)
+        with mock.patch.dict(sys.modules, {"compression": None, "zstandard": None}), \
+                mock.patch.object(collector, "_zstd_program", return_value=None):
+            self.check_skipped(self.records_in_time(), [path])
+
+    @needs_links
     @unittest.skipUnless(os.path.exists("/dev/zero"), "needs /dev/zero")
     def test_a_link_to_an_endless_device_is_not_read(self):
         path = self.places()[0]
