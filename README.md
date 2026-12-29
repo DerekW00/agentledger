@@ -20,7 +20,7 @@ for your plan use (see [Plan limits](#plan-limits)).
 
 ## Requirements
 
-- Python 3.9 or later and SQLite 3.37 or later on the machine where you look at the numbers (the hub).
+- Python 3.9 or later and SQLite 3.33 or later on the machine where you look at the numbers (the hub).
 - macOS or Linux.
 - No third-party packages.
 - A remote machine needs only `ssh` access with a key and `python3` (3.8 or later). Nothing is installed or

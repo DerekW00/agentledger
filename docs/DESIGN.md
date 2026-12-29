@@ -31,7 +31,7 @@ Not goals: billing-grade accounting, quality scoring, calls to any provider API,
 
 Every install is a hub for itself. A machine with no remotes configured reports its own usage only.
 
-Hub requirements: Python 3.9+, SQLite 3.37+. No third-party packages.
+Hub requirements: Python 3.9+, SQLite 3.33+. No third-party packages.
 
 ## 3. Record contract (collector output)
 

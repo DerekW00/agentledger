@@ -15,7 +15,7 @@ from . import config
 
 SCHEMA_VERSION = 2
 RECORD_SCHEMA = 1
-MIN_SQLITE = (3, 37, 0)
+MIN_SQLITE = (3, 33, 0)  # UPDATE ... FROM
 _SCHEMA_FILE = Path(__file__).with_name("schema.sql")
 _BATCH = 5000
 _MIRROR_NAME_CHARS = 12
