@@ -1070,14 +1070,29 @@ _SENDER = re.compile(r"\bsender=([\w-]*)")
 # The words open a line of the tool result and an object or list follows. A result that only quotes them (a search
 # hit, a file that holds them) is not such a step and must not use up a spawn.
 _CREATED_HEAD = re.compile(r"^[ \t]*Created the following subagents?:\s*([{\[])", re.M)
-_CREATED_OBJECT = re.compile(r"\s*\{([^{}]*)\}\s*,?")
-_CONVERSATION_ID = re.compile(r'"conversationId"\s*:\s*"([^"]*)"')
+_CREATED_ID = re.compile(r'\{[^{}]*?"conversationId"\s*:\s*"([^"]*)"')
+_LIST_GAP = re.compile(r"[\s,]*")
+_JSON = json.JSONDecoder()
 
 
 def _named_conversation(match: Any) -> Optional[str]:
     """The conversation id that a match holds, or None when it holds anything else."""
-    ident = match.group(1) if match else None
-    return ident if ident and _UUID.fullmatch(ident) else None
+    return _conversation(match.group(1) if match else None)
+
+
+def _conversation(value: Any) -> Optional[str]:
+    """The value when it is a conversation id, else None."""
+    return value if isinstance(value, str) and _UUID.fullmatch(value) else None
+
+
+def _created_agent(text: str, start: int) -> Tuple[Optional[str], Optional[int]]:
+    """The conversation id in the JSON value at ``start``, and where the value ends: None when it is not JSON."""
+    try:
+        value, end = _JSON.raw_decode(text, start)
+    except (ValueError, RecursionError):
+        # The object can be cut off, or not quite JSON, after a readable id.
+        return _named_conversation(_CREATED_ID.match(text, start)), None
+    return _conversation(_dict(value).get("conversationId")), end
 
 
 def _agent_calls(line: Record) -> Tuple[List[List[Record]], bool]:
@@ -1132,18 +1147,19 @@ class _OpenSpawns:
             if not self.waiting:
                 break
             if head.group(1) == "{":
-                obj = _CREATED_OBJECT.match(text, head.end() - 1)
-                self._take(_named_conversation(_CONVERSATION_ID.search(obj.group(1))) if obj else None)
+                self._take(_created_agent(text, head.end() - 1)[0])
             else:
-                pos, found = head.end(), False
-                while self.waiting:
-                    obj = _CREATED_OBJECT.match(text, pos)
-                    if obj is None:
-                        break
-                    pos, found = obj.end(), True
-                    self._take(_named_conversation(_CONVERSATION_ID.search(obj.group(1))))
-                if not found and self.waiting:
-                    self._take(None)
+                self._take_list(text, head.end())
+
+    def _take_list(self, text: str, start: int) -> None:
+        """Give the agents of the list whose first entry is at ``start`` to the open spawns."""
+        pos: Optional[int] = _LIST_GAP.match(text, start).end()
+        first = True
+        while self.waiting and pos is not None and (first or text[pos:pos + 1] not in ("]", "")):
+            child, end = _created_agent(text, pos)
+            self._take(child)
+            pos = None if end is None else _LIST_GAP.match(text, end).end()
+            first = False
 
 
 class _AntigravityParser:

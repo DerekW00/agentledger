@@ -1093,6 +1093,46 @@ class AntigravityAgentsTest(TempHome):
                 self.a.add(2, 2, "GENERIC", "MODEL", content=content)
                 self.assertEqual(self.children(), expected)
 
+    def test_other_values_of_a_created_object_do_not_hide_its_id(self):
+        words, ident = "Created the following subagent:\n", '"conversationId": "%s"' % self.A
+        for name, rest in (
+            ("braces in a string", ', "workspaceUris": ["file:///home/alex/{demo}"]}'),
+            ("one brace in a string", ', "role": "a { b"}'),
+            ("nested object", ', "meta": {"x": 1}}'),
+            ("cut off after the id", ', "workspaceUris": ["file:///ho'),
+        ):
+            with self.subTest(name):
+                self.a = fx.Antigravity()
+                self.invoke(1, "one", "two")
+                self.a.add(2, 2, "GENERIC", "MODEL", content=words + "{" + ident + rest)
+                self.a.created(3, 3, self.B)
+                self.assertEqual(self.children(), {"one": self.A, "two": self.B})
+
+    def test_an_entry_without_an_id_uses_up_only_its_own_spawn(self):
+        for name, entry in (("null", None), ("text", "x"), ("no id", {"role": "fix {x}"}), ("nested", {"m": {}})):
+            with self.subTest(name):
+                self.a = fx.Antigravity()
+                self.invoke(1, "one", "two", "three")
+                self.a.add(2, 2, "GENERIC", "MODEL", content="Created the following subagents:\n" + json.dumps(
+                    [{"conversationId": self.A}, entry, {"conversationId": self.B}]))
+                self.assertEqual(self.children(), {"one": self.A, "two": None, "three": self.B})
+
+    def test_a_list_that_cannot_be_read_to_its_end_uses_up_one_spawn_there(self):
+        for start, expected in (("", {"one": None, "two": self.B}),
+                                ('{"conversationId": "%s"}, ' % self.A, {"one": self.A, "two": None})):
+            with self.subTest(start):
+                self.a = fx.Antigravity()
+                self.invoke(1, "one", "two")
+                self.a.add(2, 2, "GENERIC", "MODEL", content="Created the following subagents:\n[" + start + "{bad")
+                self.a.created(3, 3, self.B)
+                self.assertEqual(self.children(), expected)
+
+    def test_a_call_with_an_empty_list_of_agents_has_no_spawn(self):
+        self.a.model(1, 1, 10, 0, 5, tool_calls=[{"name": "invoke_subagent", "args": {"Subagents": []}}])
+        self.invoke(2, "one")
+        self.a.created(3, 3, self.A)
+        self.assertEqual(self.children(), {"one": self.A})
+
     def test_failed_batched_call_closes_its_spawns_only_when_no_other_tool_ran(self):
         self.a.model(1, 1, 10, 0, 5, tool_calls=[{
             "name": "invoke_subagent",
@@ -1119,6 +1159,9 @@ class AntigravityAgentsTest(TempHome):
             words, words + "{", words + " ", words + '{"conversationId"', "sender=", "sender=a-")]
         texts += [words + "{" + '"conversationId" ' * 12000, words + " " * 200000, words + '{"conversationId"' + (
             " " * 200000), words + '{"conversationId":"' + "a" * 200000]
+        plural = "Created the following subagents:"
+        texts += [plural + "[" * 200000, plural + "[" + " " * 200000, (plural + "[{") * 6000,
+                  plural + '[{"a":"' + "{" * 200000]
         for text in texts:
             with self.subTest(text[:60]):
                 self.a = fx.Antigravity()
@@ -1825,7 +1868,8 @@ class MaskTest(TempHome):
             with self.subTest(line[:20]):
                 start = time.perf_counter()
                 collector.mask(line)
-                self.assertLess(time.perf_counter() - start, 1.0)
+                # Quadratic time is near a minute at this length; a slow CI machine needs just over 1 s.
+                self.assertLess(time.perf_counter() - start, 5.0)
 
     def test_preview_masks_before_it_cuts(self):
         secret = "ghp" + "_" + self.BODY
