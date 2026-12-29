@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # setup-python has no 3.9 for Ubuntu 26.04 (ubuntu-latest) or for macOS on arm64 (macos-latest).
+          # setup-python has no 3.9 for Ubuntu 26.04 (ubuntu-latest), and for macOS on arm64 none after 3.9.13.
           - os: ubuntu-24.04
             python-version: "3.9"
             without-zstd: true

@@ -4,7 +4,7 @@ about: Report a tool release whose transcripts agentledger cannot read
 labels: bug
 ---
 
-Please do not paste raw transcript lines containing private prompts, tokens, paths or hostnames. Describe the field names and value types using invented text.
+Please do not paste raw transcript lines: they can hold private prompts, tokens, paths or hostnames. Describe the field names and value types using invented text.
 
 **Tool and version** (Claude Code, Codex CLI or Antigravity)
 
