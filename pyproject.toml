@@ -9,10 +9,29 @@ description = "Local usage and cost monitor for AI coding agents (Claude Code, C
 readme = "README.md"
 requires-python = ">=3.9"
 license = { file = "LICENSE" }
+authors = [{ name = "Derek Derui Wang" }]
+keywords = ["ai-agents", "claude-code", "codex", "cost-monitoring", "developer-tools", "sqlite"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Monitoring",
+]
 dependencies = []
 
 [project.urls]
+Homepage = "https://derekderuiwang.me/#/projects/agentledger"
 Repository = "https://github.com/DerekW00/agentledger"
+Issues = "https://github.com/DerekW00/agentledger/issues"
 
 [project.scripts]
 agentledger = "agentledger.cli:main"

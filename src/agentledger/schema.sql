@@ -1,4 +1,4 @@
--- agentledger store, schema 1. See docs/DESIGN.md sections 3 and 5.
+-- agentledger store, schema 2. See docs/DESIGN.md sections 3 and 5.
 --
 -- Record tables (calls, prompts, threads, spawns, runs, events, limits) have primary key (tool, id).
 -- machine, mirror and src_ts describe the source copy that won (DESIGN 5.2):
