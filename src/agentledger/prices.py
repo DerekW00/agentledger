@@ -41,6 +41,10 @@ def load_prices(conn: sqlite3.Connection, overrides: Optional[Mapping[str, Mappi
     table = _table(overrides)
     rows = [tuple(table[pattern].get(column) for column in _COLUMNS) for pattern in sorted(table)]
     digest = hashlib.sha256(json.dumps(rows).encode("utf-8")).hexdigest()
+    stored = conn.execute("SELECT value FROM meta WHERE key = 'prices_hash'").fetchone()
+    if stored is not None and stored[0] == digest:
+        if conn.execute("SELECT COUNT(*) FROM prices").fetchone()[0] == len(rows):
+            return
     with store.transaction(conn):
         conn.execute("DELETE FROM prices")
         conn.executemany("INSERT INTO prices ({}) VALUES ({})".format(

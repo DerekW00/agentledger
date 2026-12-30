@@ -15,6 +15,7 @@ from . import config
 
 SCHEMA_VERSION = 2
 RECORD_SCHEMA = 1
+MIN_SQLITE = (3, 33, 0)  # UPDATE ... FROM
 _SCHEMA_FILE = Path(__file__).with_name("schema.sql")
 _BATCH = 5000
 _MIRROR_NAME_CHARS = 12
@@ -34,6 +35,9 @@ def connect(db_file: Optional[Union[str, Path]] = None) -> sqlite3.Connection:
     ``db_file`` defaults to the configured location. ``":memory:"`` gives a private in-memory store.
     Rows come back as ``sqlite3.Row``.
     """
+    if sqlite3.sqlite_version_info < MIN_SQLITE:
+        raise sqlite3.DatabaseError("agentledger needs SQLite %d.%d or newer (this Python has %s)" % (
+            MIN_SQLITE[0], MIN_SQLITE[1], sqlite3.sqlite_version))
     target = str(db_file) if db_file is not None else str(config.paths().db_file)
     on_disk = target != ":memory:"
     if on_disk:

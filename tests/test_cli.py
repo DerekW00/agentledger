@@ -733,6 +733,31 @@ class OutputTest(CliCase):
         with mock.patch("agentledger.store.connect", side_effect=sqlite3.OperationalError("database is locked")):
             self.assertIn("locked", self.fails("summary", "--no-sync"))
 
+    def test_broken_pipe_closes_devnull_descriptor(self):
+        read_fd, write_fd = cli.os.pipe()
+        self.addCleanup(cli.os.close, read_fd)
+        self.addCleanup(cli.os.close, write_fd)
+        opened, closed = [], []
+        real_open, real_close = cli.os.open, cli.os.close
+
+        def spy_open(path, flags, *args):
+            fd = real_open(path, flags, *args)
+            if path == cli.os.devnull:
+                opened.append(fd)
+            return fd
+
+        def spy_close(fd):
+            closed.append(fd)
+            return real_close(fd)
+
+        with mock.patch.object(cli, "_cmd_prices", side_effect=BrokenPipeError), \
+                mock.patch.object(sys.stdout, "fileno", return_value=write_fd), \
+                mock.patch.object(cli.os, "open", spy_open), \
+                mock.patch.object(cli.os, "close", spy_close):
+            self.assertEqual(cli.main(["prices"]), 0)
+        self.assertEqual(len(opened), 1)
+        self.assertIn(opened[0], closed)
+
 
 if __name__ == "__main__":
     unittest.main()

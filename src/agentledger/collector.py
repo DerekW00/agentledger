@@ -23,7 +23,7 @@ import time
 from typing import Any, BinaryIO, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 SCHEMA = 1
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 TOOLS = ("claude", "codex", "antigravity")
 PREVIEW_CHARS = 200
 _MASK_WINDOW = 2000
@@ -285,10 +285,10 @@ def _zstd_lines(path: str) -> Iterator[bytes]:
             with zstandard.ZstdDecompressor().stream_reader(source, read_across_frames=True) as reader:
                 yield from io.BufferedReader(reader)
         return
-    program = _zstd_program()
-    if program is None:
-        raise Skip("no zstd")
     with _open_regular(path) as source:
+        program = _zstd_program()
+        if program is None:
+            raise Skip("no zstd")
         process = subprocess.Popen([program, "-dcq"], stdin=source, stdout=subprocess.PIPE,
                                    stderr=subprocess.DEVNULL)
     try:
@@ -1067,52 +1067,99 @@ _USER_REQUEST = re.compile(r"<USER_REQUEST>(.*?)(?:</USER_REQUEST>|$)", re.S)
 _EFFORT_ENDING = re.compile(r"(.+)-(minimal|low|medium|high|xhigh|max)$")
 _UUID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
 _SENDER = re.compile(r"\bsender=([\w-]*)")
-# The words open a line of the tool result and an object follows. A result that only quotes them (a search hit,
-# a file that holds them) is not such a step and must not use up a spawn.
-_CREATED_AGENT = re.compile(r"^[ \t]*Created the following subagent:\s*\{"
-                            r"(?:[^{}]*?\"conversationId\"\s*:\s*\"([^\"]*)\")?", re.M)
+# The words open a line of the tool result and an object or list follows. A result that only quotes them (a search
+# hit, a file that holds them) is not such a step and must not use up a spawn.
+_CREATED_HEAD = re.compile(r"^[ \t]*Created the following subagents?:\s*([{\[])", re.M)
+_CREATED_ID = re.compile(r'\{[^{}]*?"conversationId"\s*:\s*"([^"]*)"')
+_LIST_GAP = re.compile(r"[\s,]*")
+_JSON = json.JSONDecoder()
 
 
 def _named_conversation(match: Any) -> Optional[str]:
     """The conversation id that a match holds, or None when it holds anything else."""
-    ident = match.group(1) if match else None
-    return ident if ident and _UUID.fullmatch(ident) else None
+    return _conversation(match.group(1) if match else None)
 
 
-def _agent_calls(line: Record) -> List[Record]:
-    """The arguments of each call in a model step that starts an agent."""
+def _conversation(value: Any) -> Optional[str]:
+    """The value when it is a conversation id, else None."""
+    return value if isinstance(value, str) and _UUID.fullmatch(value) else None
+
+
+def _created_agent(text: str, start: int) -> Tuple[Optional[str], Optional[int]]:
+    """The conversation id in the JSON value at ``start``, and where the value ends: None when it is not JSON."""
+    try:
+        value, end = _JSON.raw_decode(text, start)
+    except (ValueError, RecursionError):
+        # The object can be cut off, or not quite JSON, after a readable id.
+        return _named_conversation(_CREATED_ID.match(text, start)), None
+    return _conversation(_dict(value).get("conversationId")), end
+
+
+def _agent_calls(line: Record) -> Tuple[List[List[Record]], bool]:
+    """Per invoke_subagent call, the argument dicts of the agents it starts; and whether no other tool was called."""
     calls = [_dict(call) for call in _list(line.get("tool_calls"))]
-    return [_dict(call.get("args")) for call in calls if call.get("name") == "invoke_subagent"]
+    groups: List[List[Record]] = []
+    for call in calls:
+        if call.get("name") == "invoke_subagent":
+            args = _dict(call.get("args"))
+            batch = args.get("Subagents")
+            groups.append([_dict(item) for item in batch] if isinstance(batch, list) else [args])
+    return groups, bool(groups) and len(groups) == len(calls)
 
 
 class _OpenSpawns:
-    """The spawns of a conversation whose agents are not known yet, in the order of their calls."""
+    """The spawns of a conversation whose agents are not known yet, grouped per invoke_subagent call."""
 
     def __init__(self) -> None:
-        self.waiting: List[Record] = []
+        self.waiting: List[List[Record]] = []
         self.children: Set[str] = set()
         self.only_agents = False
 
-    def add(self, spawns: List[Record], tools: int) -> None:
-        """Take the spawns of a model step that has ``tools`` tool calls."""
-        self.waiting.extend(spawns)
-        self.only_agents = 0 < len(spawns) == tools
+    def add(self, groups: List[List[Record]], only_agents: bool) -> None:
+        """Take the spawn groups of a model step; ``only_agents`` is True when no other tool was called."""
+        for group in groups:
+            if group:
+                self.waiting.append(group)
+        self.only_agents = only_agents and any(groups)
 
     def failed(self) -> None:
-        # The error of a step names no tool. It is surely that of a spawn when the model called nothing else.
+        # The error of a step names no tool. It is surely that of a spawn call when the model called nothing else.
         if self.waiting and self.only_agents:
             self.waiting.pop(0)
 
-    def created(self, content: Any) -> None:
-        """Give the agent that a tool step names to the first open spawn."""
-        match = _CREATED_AGENT.search(_content_text(content)) if self.waiting else None
-        child = _named_conversation(match)
-        if match is None or child in self.children:
+    def _take(self, child: Optional[str]) -> None:
+        if child is not None and child in self.children:
             return
         # With no readable id the spawn is done too: the next id belongs to the next spawn.
-        self.waiting.pop(0)["child"] = child
+        spawn = self.waiting[0].pop(0)
+        if not self.waiting[0]:
+            self.waiting.pop(0)
+        spawn["child"] = child
         if child:
             self.children.add(child)
+
+    def created(self, content: Any) -> None:
+        """Give the agents that a tool step names to the open spawns, in order."""
+        if not self.waiting:
+            return
+        text = _content_text(content)
+        for head in _CREATED_HEAD.finditer(text):
+            if not self.waiting:
+                break
+            if head.group(1) == "{":
+                self._take(_created_agent(text, head.end() - 1)[0])
+            else:
+                self._take_list(text, head.end())
+
+    def _take_list(self, text: str, start: int) -> None:
+        """Give the agents of the list whose first entry is at ``start`` to the open spawns."""
+        pos: Optional[int] = _LIST_GAP.match(text, start).end()
+        first = True
+        while self.waiting and pos is not None and (first or text[pos:pos + 1] not in ("]", "")):
+            child, end = _created_agent(text, pos)
+            self._take(child)
+            pos = None if end is None else _LIST_GAP.match(text, end).end()
+            first = False
 
 
 class _AntigravityParser:
@@ -1208,11 +1255,19 @@ class _AntigravityParser:
                 records.append(self._prompt(ident, line))
             elif kind == "call":
                 call = self._call(ident, prompt, line)
-                spawns = [self._spawn(ident, n, prompt, call["ts"], given)
-                          for n, given in enumerate(_agent_calls(line))]
+                groups, only_agents = _agent_calls(line)
+                spawn_groups: List[List[Record]] = []
+                n = 0
+                for group in groups:
+                    made = []
+                    for given in group:
+                        made.append(self._spawn(ident, n, prompt, call["ts"], given))
+                        n += 1
+                    spawn_groups.append(made)
                 records.append(call)
-                records.extend(spawns)
-                open_spawns.add(spawns, call["tools"])
+                for made in spawn_groups:
+                    records.extend(made)
+                open_spawns.add(spawn_groups, only_agents)
             elif line.get("status") == "DONE":
                 open_spawns.created(line.get("content"))
             elif line.get("status") == "ERROR":
@@ -1620,7 +1675,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 sys.stdout.flush()
     except BrokenPipeError:
         # The reader is gone. Point stdout at nothing, or the interpreter fails when it flushes at exit.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        null = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(null, sys.stdout.fileno())
+        finally:
+            os.close(null)
     return 0
 
 

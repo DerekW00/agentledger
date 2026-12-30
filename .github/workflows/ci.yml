@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests:
+    name: ${{ matrix.os }}, Python ${{ matrix.python-version }}${{ matrix.without-zstd && ', no zstd' || '' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # setup-python has no 3.9 for Ubuntu 26.04 (ubuntu-latest), and for macOS on arm64 none after 3.9.13.
+          - os: ubuntu-24.04
+            python-version: "3.9"
+            without-zstd: true
+          - os: ubuntu-latest
+            python-version: "3.13"
+          - os: ubuntu-latest
+            python-version: "3.14"
+          - os: macos-15-intel
+            python-version: "3.9"
+          - os: macos-latest
+            python-version: "3.12"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Remove the zstd that the runner image ships
+        if: matrix.without-zstd
+        run: |
+          while program="$(command -v zstd)"; do sudo rm "$program"; hash -r; done
+          ! command -v zstd
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Install and smoke test CLI
+        run: |
+          python -m pip install --no-deps .
+          agentledger --version
+          python tests/demo_store.py "$RUNNER_TEMP/demo"
+          AGENTLEDGER_HOME="$RUNNER_TEMP/demo" agentledger summary --no-sync
+          AGENTLEDGER_HOME="$RUNNER_TEMP/demo" agentledger html --out "$RUNNER_TEMP/demo.html"
